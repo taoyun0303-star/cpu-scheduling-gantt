@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>CPU Scheduling Replay</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --background: #fff;
+      --foreground: #172832;
+      --muted: #edf1f4;
+      --muted-foreground: #4c626e;
+      --border: #dfe7ef;
+      --viz-series-1: #255d81;
+      --viz-series-2: #f0bfb7;
+      --viz-series-3: #bfe2d6;
+      --font-size-base: 16px;
+      --chart-font: "Times New Roman", serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; color: var(--foreground); background: #fff;
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    main { max-width: 1080px; margin: 0 auto; padding: 42px 30px 32px; }
+    #ai3163-schedule-playback h1 {
+      margin: 0; color: #152938; letter-spacing: 0.01em;
+      font: 700 clamp(1.65rem, 4vw, 2.35rem)/1.25 var(--chart-font);
+    }
+    .schedule-context {
+      margin: -3px 0 5px; color: #526771; font-size: .91rem;
+    }
+    .viz-controls, .viz-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 12px; }
+    .viz-controls .form-label { flex: 1 1 176px; min-width: 0; }
+    .schedule-settings { align-items: end; }
+    .schedule-settings .form-label[for="sp-algorithm"] { flex-basis: 250px; }
+    .schedule-transport .form-label { flex: 0 1 175px; }
+    .schedule-transport .viz-row { align-self: end; }
+    .form-label { display: grid; gap: 4px; color: #2a414f; font-size: .87rem; }
+    .form-control, .form-select, .btn {
+      font: inherit; color: #192f3d; border: 1px solid #becdd7;
+      border-radius: 6px; background: #fff;
+    }
+    .form-control, .form-select { min-width: 0; width: 100%; min-height: 42px; padding: 7px 10px; font-size: 1rem; }
+    .form-range { width: 100%; margin: 0; min-height: 24px; accent-color: #255d81; cursor: ew-resize; }
+    .btn { min-height: 42px; padding: 7px 12px; font-size: .87rem; cursor: pointer; }
+    .btn:hover:not(:disabled) { background: #eff6fb; border-color: #8ba9bb; }
+    .btn-primary { color: #fff; background: #255d81; border-color: #255d81; }
+    .btn-primary:hover:not(:disabled) { color: #fff; background: #174a6d; }
+    :disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: 2px solid #255d81; outline-offset: 2px; }
+    .text-small { font-size: .85rem; }
+    .text-muted { color: var(--muted-foreground); }
+    .text-destructive { color: #8c2523; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .schedule-scrub { border-top: 1px solid #dfe7ef; padding-top: 11px; }
+    .schedule-readout { padding: 1px 0; border-left: 3px solid #255d81; padding-left: 10px; }
+    #sp-cpu { font-weight: 650; }
+    #sp-detail { color: #304e5f; }
+    #ai3163-schedule-playback #sp-chart { font-family: var(--chart-font); }
+    #ai3163-schedule-playback .schedule-key { gap: 5px 15px; }
+    .cursor-interaction { cursor: crosshair; }
+    .tracker-box { position: relative; }
+    .tracker-box input { padding-inline-end: 43px; }
+    .tracker-toggle {
+      position: absolute; inset-block: 1px; inset-inline-end: 1px;
+      width: 40px; color: #255d81; background: transparent; border: 0;
+      border-radius: 0 5px 5px 0; cursor: pointer; font-size: 14px;
+    }
+    .tracker-toggle:hover { background: #eff6fb; }
+    .tracker-popup {
+      position: absolute; inset-inline: 0; top: calc(100% + 5px); z-index: 2;
+      color: #172832; background: #fff; border: 1px solid #becdd7;
+      border-radius: 6px; box-shadow: 0 5px 16px #15293820;
+    }
+    .tracker-count { padding: 6px 9px; color: #4c626e; font-size: .8rem; border-bottom: 1px solid var(--border); }
+    .tracker-list { max-height: 205px; overflow-y: auto; list-style: none; padding: 0; margin: 0; }
+    .tracker-list:empty { display: none; }
+    .tracker-list li { padding: 7px 10px; cursor: pointer; }
+    .tracker-list li[aria-selected="true"] { font-weight: 700; }
+    .tracker-list li:hover, .tracker-list .tracker-option-active { background: #e7f2f9; }
+    .workload-picker { border: 1px solid var(--border); border-radius: 8px; }
+    .workload-summary {
+      display: list-item; padding: 10px 14px; cursor: pointer;
+      color: #174a6d; background: #f4f8fb; border-radius: 7px;
+    }
+    .workload-summary > span { font-weight: 650; }
+    .workload-summary > small { margin-inline-start: 8px; font-size: .85rem; color: #304e5f; }
+    .workload-picker[open] .workload-summary { border-radius: 7px 7px 0 0; }
+    .workload-panel { display: grid; gap: 10px; padding: 12px 14px 14px; }
+    .workload-panel p { margin: 0; }
+    .workload-actions .btn-primary { margin-inline-start: auto; }
+    .workload-scroll { max-height: 267px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+    .workload-table { width: 100%; border-spacing: 0; font-size: .9rem; }
+    .workload-table th, .workload-table td { padding: 6px 10px; text-align: left; }
+    .workload-table thead { position: sticky; top: 0; background: #eff5f9; color: #223c4b; }
+    .workload-table tbody tr:nth-child(even) { background: #f7fafc; }
+    .workload-table :is(th,td):nth-child(n+3) { text-align: right; }
+    .workload-table input { width: 16px; height: 16px; margin: 0 3px; vertical-align: middle; accent-color: #255d81; }
+    .workload-table label { cursor: pointer; }
+    .workload-table .workload-empty { color: var(--muted-foreground); text-align: center; }
+    @media(max-width:410px) {
+      .schedule-settings .form-label[for="sp-algorithm"] { flex-basis: 100%; }
+      .workload-panel { padding: 10px; }
+      .workload-panel .viz-controls .form-label { flex-basis: 100%; }
+      .workload-table th, .workload-table td { padding-inline: 6px; }
+      .workload-actions .btn-primary { margin-inline-start: 0; }
+    }
+    @media(max-width:610px) {
+      main { padding: 23px 16px 26px; }
+      .viz-controls .form-label { flex-basis: 130px; }
+      .schedule-transport .form-label { flex: 1 1 100%; }
+      .schedule-transport .viz-row { column-gap: 7px; }
+      .btn { padding-inline: 9px; }
+    }
+    @media(max-width:350px) {
+      .schedule-transport .viz-row { row-gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <main aria-label="CPU job scheduling demonstration">
+    <div id="ai3163-schedule-playback">
+  <h1>CPU Scheduling Replay</h1>
+  <p class="schedule-context">Replay FCFS and Round Robin to see when each job runs or waits.</p>
+  <details class="workload-picker" id="sp-picker">
+    <summary class="workload-summary" id="sp-picker-summary">
+      <span>Select jobs to schedule</span><small id="sp-workload"></small>
+    </summary>
+    <div class="workload-panel">
+      <p class="text-small text-muted">Check the jobs you want, then select Apply selection. Sorting changes the list order. Scheduling still follows each job’s original arrival time.</p>
+      <div class="viz-controls">
+        <label class="form-label">Filter by job ID
+          <input class="form-control" id="sp-filter" type="search" placeholder="e.g. J007" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="form-label">Sort jobs
+          <select class="form-select" id="sp-sort">
+            <option value="csv">Original CSV order</option>
+            <option value="arrival-asc">Arrival time · earliest first</option>
+            <option value="arrival-desc">Arrival time · latest first</option>
+            <option value="duration-asc">Runtime · shortest first</option>
+            <option value="duration-desc">Runtime · longest first</option>
+          </select>
+        </label>
+      </div>
+      <div class="viz-row workload-actions">
+        <button class="btn" id="sp-pick-all" type="button">Select all</button>
+        <button class="btn" id="sp-pick-none" type="button">Clear all</button>
+        <span class="text-small tabular-nums" id="sp-pick-count" role="status"></span>
+        <button class="btn btn-primary" id="sp-pick-apply" type="button">Apply selection</button>
+      </div>
+      <div class="workload-scroll" id="sp-pick-scroll" role="region" aria-label="Available jobs" tabindex="0">
+        <table class="workload-table tabular-nums">
+          <thead><tr><th scope="col">Include</th><th scope="col">Job ID</th><th scope="col">Arrival time</th><th scope="col">Runtime</th></tr></thead>
+          <tbody id="sp-pick-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+  <div class="viz-controls schedule-settings">
+    <label class="form-label" for="sp-algorithm">Algorithm
+      <select class="form-select" id="sp-algorithm">
+        <option value="rr">RR · Round Robin</option>
+        <option value="fcfs">FCFS · First Come, First Served</option>
+      </select>
+    </label>
+    <label class="form-label">RR quantum (positive integer)
+      <input class="form-control" id="sp-quantum" type="number" min="1" step="1" value="10">
+    </label>
+    <div class="form-label">
+      <label for="sp-job">Track job ID</label>
+      <div class="tracker-box">
+        <input class="form-control" id="sp-job" type="text" value="J007" placeholder="Enter a job ID"
+          role="combobox" aria-autocomplete="list" aria-controls="sp-job-list" aria-expanded="false"
+          autocomplete="off" spellcheck="false">
+        <button class="tracker-toggle" id="sp-job-toggle" type="button" tabindex="-1"
+          aria-label="Show or hide job list" aria-controls="sp-job-list" aria-expanded="false">▼</button>
+        <div class="tracker-popup" id="sp-job-popup" hidden>
+          <div class="tracker-count" id="sp-job-count" role="status"></div>
+          <ul class="tracker-list" id="sp-job-list" role="listbox" aria-label="Trackable jobs"></ul>
+        </div>
+      </div>
+    </div>
+    <label class="form-label">Visible time span
+      <select class="form-select" id="sp-span">
+        <option value="30">30 time units</option>
+        <option value="60" selected>60 time units</option>
+        <option value="240">240 time units</option>
+        <option value="1200">1200 time units</option>
+      </select>
+    </label>
+  </div>
+  <div class="viz-controls schedule-transport">
+    <label class="form-label">Simulation time
+      <input class="form-control" id="sp-time" type="number" min="0" step="any" value="25">
+    </label>
+    <div class="viz-row">
+      <button class="btn btn-primary" id="sp-play" type="button" aria-pressed="false">Play</button>
+      <button class="btn" id="sp-next" type="button">Next transition</button>
+      <button class="btn" id="sp-jump" type="button">Jump to first run</button>
+    </div>
+  </div>
+  <div id="sp-error" class="text-small text-destructive" role="alert" hidden></div>
+  <label class="form-label schedule-scrub" for="sp-scrub">
+    <span class="viz-row text-small"><span>Full timeline</span><span id="sp-domain" class="text-muted tabular-nums"></span></span>
+    <input class="form-range" id="sp-scrub" type="range" min="0" step="1" value="25">
+  </label>
+  <div class="schedule-readout" id="sp-readout" aria-live="polite" aria-atomic="true">
+    <div id="sp-cpu" class="tabular-nums"></div>
+    <div id="sp-detail" class="text-small tabular-nums"></div>
+  </div>
+  <svg id="sp-chart" class="cursor-interaction" role="img" aria-label="Timeline of CPU activity and the tracked job. Click to jump to a time."></svg>
+  <div class="viz-row text-small schedule-key" aria-label="Job status legend">
+    <span><i class="key-future"></i>Not yet arrived</span>
+    <span><i class="key-waiting"></i>Waiting</span>
+    <span><i class="key-running"></i>Running</span>
+    <span><i class="key-done"></i>Completed</span>
+  </div>
+  <script type="application/json" id="sp-jobs-data">[["J645",36189,5],["J737",41821,37],["J272",11334,423],["J492",24270,274],["J351",17886,3],["J766",41889,17],["J374",17936,1],["J225",11279,3],["J690",36242,10],["J208",11243,9],["J521",30162,7],["J259",11317,4],["J385",17950,1],["J556",30209,3],["J343",17874,28],["J449",24216,14],["J243",11296,46],["J377",17938,42],["J365",17913,7],["J153",6062,6],["J659",36199,5],["J473",24245,7],["J796",41938,5],["J210",11247,8],["J571",30236,8],["J004",0,8],["J290",11394,7],["J577",30242,28],["J408",24125,3],["J744",41835,5],["J688",36236,1],["J022",30,7],["J759",41872,3],["J292",11394,498],["J063",112,23],["J722",41792,5],["J420",24156,27],["J563",30221,25],["J340",17867,36],["J494",24273,3],["J775",41895,144],["J040",75,28],["J218",11260,395],["J589",30255,28],["J573",30238,3],["J516",30152,2],["J219",11260,5],["J679",36233,4],["J274",11345,10],["J358",17900,102],["J054",96,9],["J630",36147,10],["J569",30236,49],["J007",7,5],["J698",36250,141],["J409",24132,13],["J673",36232,4],["J126",5996,13],["J760",41872,50],["J710",41767,1],["J725",41806,4],["J493",24273,3],["J325",17837,5],["J280",11359,13],["J636",36159,10],["J545",30202,5],["J699",36250,7],["J010",12,8],["J261",11320,8],["J338",17867,246],["J756",41864,8],["J389",17959,27],["J477",24256,45],["J435",24186,282],["J593",30266,3],["J676",36232,5],["J364",17904,7],["J585",30245,1],["J602",36080,5],["J794",41938,9],["J453",24217,2],["J683",36234,47],["J444",24208,3],["J214",11257,10],["J161",6078,9],["J562",30221,6],["J662",36201,5],["J431",24183,1],["J278",11359,449],["J667",36207,3],["J402",24111,4],["J177",6107,15],["J016",16,9],["J242",11296,1],["J609",36109,26],["J130",5999,6],["J005",7,7],["J199",6132,1],["J206",11243,35],["J523",30162,27],["J579",30242,10],["J200",6132,29],["J327",17837,1],["J622",36131,2],["J726",41806,12],["J190",6118,3],["J668",36207,6],["J763",41883,50],["J096",200,1],["J436",24186,6],["J764",41883,2],["J078",161,368],["J547",30202,10],["J736",41817,5],["J375",17936,395],["J767",41889,2],["J650",36191,7],["J728",41806,1],["J496",24273,7],["J746",41848,21],["J677",36233,21],["J235",11284,303],["J537",30192,29],["J220",11260,14],["J163",6078,48],["J476",24245,10],["J090",186,10],["J455",24217,383],["J024",30,1],["J572",30236,463],["J150",6057,2],["J514",30152,3],["J044",83,8],["J754",41864,3],["J399",17973,7],["J154",6062,6],["J359",17900,7],["J550",30204,5],["J765",41889,6],["J394",17963,6],["J277",11359,47],["J505",30138,5],["J113",5960,7],["J446",24215,47],["J631",36147,10],["J644",36178,9],["J772",41890,428],["J195",6127,208],["J303",17776,17],["J625",36138,5],["J568",30233,6],["J379",17938,1],["J128",5996,8],["J512",30150,280],["J716",41774,2],["J758",41872,154],["J717",41781,40],["J527",30171,9],["J651",36191,7],["J335",17855,374],["J697",36250,11],["J739",41821,10],["J730",41811,8],["J250",11307,2],["J596",30266,9],["J795",41938,496],["J334",17855,7],["J738",41821,362],["J652",36191,471],["J001",0,5],["J329",17845,25],["J251",11307,6],["J732",41811,429],["J574",30238,9],["J486",24267,48],["J345",17879,2],["J066",125,25],["J138",6020,471],["J137",6020,11],["J056",96,8],["J295",11400,441],["J770",41890,8],["J791",41937,5],["J176",6105,8],["J051",93,8],["J666",36207,16],["J407",24125,1],["J091",186,6],["J268",11331,6],["J401",24111,2],["J474",24245,1],["J590",30255,4],["J608",36095,2],["J634",36159,4],["J332",17845,447],["J664",36201,6],["J321",17824,5],["J254",11309,7],["J015",16,256],["J406",24125,28],["J439",24197,7],["J734",41817,2],["J191",6118,10],["J507",30138,7],["J350",17886,7],["J508",30138,9],["J454",24217,2],["J240",11286,42],["J260",11317,26],["J347",17879,7],["J544",30196,7],["J610",36109,4],["J497",24277,49],["J567",30233,3],["J751",41863,4],["J143",6031,31],["J643",36178,46],["J114",5960,7],["J045",91,1],["J490",24270,10],["J382",17946,8],["J101",5946,7],["J070",138,7],["J165",6092,2],["J483",24258,23],["J296",11400,3],["J129",5999,46],["J391",17959,10],["J564",30221,9],["J528",30171,6],["J346",17879,20],["J524",30162,6],["J294",11400,5],["J188",6116,5],["J035",70,325],["J201",11240,2],["J145",6046,7],["J592",30255,117],["J121",5983,8],["J197",6132,23],["J743",41835,21],["J616",36113,2],["J013",16,8],["J309",17800,42],["J532",30174,411],["J196",6127,6],["J393",17963,9],["J089",186,30],["J621",36131,5],["J306",17791,18],["J387",17950,10],["J160",6066,42],["J061",112,5],["J586",30245,25],["J181",6111,2],["J417",24156,46],["J046",91,21],["J187",6116,9],["J580",30242,27],["J224",11270,8],["J023",30,45],["J674",36232,2],["J231",11283,6],["J157",6066,21],["J506",30138,31],["J322",17824,10],["J415",24145,285],["J120",5969,36],["J713",41774,7],["J635",36159,299],["J381",17946,5],["J234",11284,4],["J227",11279,8],["J095",200,113],["J583",30244,16],["J724",41792,4],["J048",91,4],["J267",11331,7],["J800",41943,13],["J687",36236,2],["J768",41889,6],["J297",11408,30],["J721",41792,8],["J115",5960,272],["J027",41,4],["J485",24267,5],["J429",24183,44],["J060",110,39],["J465",24232,6],["J134",6008,8],["J522",30162,7],["J471",24236,1],["J293",11400,5],["J548",30202,9],["J301",17776,8],["J629",36147,43],["J002",0,2],["J576",30238,2],["J456",24217,1],["J423",24157,31],["J330",17845,4],["J140",6020,19],["J395",17963,453],["J639",36172,7],["J384",17946,10],["J179",6107,9],["J581",30244,4],["J164",6078,6],["J146",6046,49],["J613",36113,10],["J052",93,420],["J077",161,39],["J566",30233,36],["J500",24277,30],["J797",41943,19],["J601",36080,6],["J560",30216,32],["J510",30150,9],["J152",6057,493],["J212",11247,157],["J557",30216,48],["J223",11270,40],["J555",30209,339],["J263",11320,24],["J598",30273,424],["J041",83,5],["J043",83,28],["J244",11296,8],["J553",30209,3],["J700",36250,36],["J541",30196,7],["J189",6118,12],["J319",17817,10],["J451",24216,1],["J139",6020,10],["J288",11384,2],["J055",96,160],["J314",17808,3],["J749",41863,29],["J270",11334,9],["J186",6116,26],["J123",5983,48],["J693",36248,9],["J074",148,3],["J006",7,39],["J110",5956,7],["J714",41774,4],["J305",17791,10],["J112",5956,108],["J158",6066,278],["J633",36159,2],["J495",24273,331],["J790",41937,10],["J102",5946,7],["J519",30157,7],["J237",11286,47],["J108",5948,2],["J414",24145,3],["J111",5956,9],["J587",30245,5],["J671",36218,10],["J119",5969,5],["J361",17904,2],["J711",41767,6],["J747",41848,1],["J542",30196,9],["J438",24197,409],["J464",24230,10],["J762",41883,2],["J761",41883,4],["J419",24156,5],["J745",41848,8],["J337",17867,30],["J125",5996,8],["J570",30236,2],["J386",17950,26],["J462",24230,10],["J098",207,309],["J405",24125,8],["J595",30266,251],["J366",17913,25],["J072",138,159],["J434",24186,3],["J498",24277,386],["J543",30196,29],["J513",30152,5],["J788",41927,10],["J491",24270,9],["J445",24215,4],["J475",24245,424],["J440",24197,38],["J463",24230,28],["J116",5960,5],["J388",17950,3],["J603",36080,40],["J786",41927,13],["J421",24157,4],["J594",30266,8],["J398",17973,483],["J300",11408,16],["J696",36248,6],["J069",138,38],["J248",11306,8],["J627",36138,8],["J536",30188,3],["J081",171,9],["J185",6116,3],["J065",125,4],["J413",24145,10],["J053",96,4],["J109",5956,41],["J653",36197,9],["J783",41912,41],["J184",6111,8],["J307",17791,8],["J302",17776,8],["J376",17936,3],["J404",24111,6],["J396",17963,2],["J502",30130,5],["J733",41817,9],["J778",41899,105],["J452",24216,152],["J193",6127,10],["J106",5948,26],["J326",17837,42],["J105",5948,1],["J741",41835,7],["J612",36109,209],["J025",41,10],["J623",36131,43],["J750",41863,6],["J617",36120,25],["J275",11345,319],["J686",36236,36],["J289",11394,50],["J370",17927,6],["J787",41927,3],["J773",41895,10],["J057",110,46],["J133",6008,8],["J526",30171,42],["J649",36191,50],["J705",41765,10],["J605",36095,6],["J597",30273,42],["J100",207,26],["J339",17867,5],["J217",11260,27],["J798",41943,255],["J269",11334,39],["J172",6095,194],["J578",30242,147],["J789",41937,44],["J487",24267,5],["J769",41890,50],["J372",17927,278],["J050",93,10],["J009",12,48],["J124",5983,10],["J378",17938,454],["J561",30221,2],["J298",11408,229],["J281",11369,5],["J229",11283,20],["J669",36218,26],["J028",41,4],["J781",41912,1],["J368",17913,3],["J328",17837,6],["J549",30204,30],["J203",11240,39],["J729",41811,24],["J618",36120,198],["J029",55,22],["J282",11369,2],["J308",17791,6],["J740",41821,12],["J606",36095,46],["J624",36131,2],["J779",41899,6],["J037",75,24],["J107",5948,9],["J400",17973,32],["J501",30130,7],["J082",171,9],["J488",24267,3],["J226",11279,37],["J403",24111,21],["J264",11320,3],["J448",24215,10],["J480",24256,43],["J792",41937,237],["J058",110,115],["J355",17896,449],["J681",36234,3],["J731",41811,6],["J799",41943,7],["J539",30192,2],["J718",41781,345],["J356",17896,5],["J349",17886,24],["J192",6118,142],["J033",70,2],["J558",30216,486],["J127",5996,8],["J565",30233,6],["J727",41806,10],["J257",11317,31],["J031",55,2],["J017",24,28],["J266",11331,45],["J271",11334,7],["J658",36199,390],["J085",176,3],["J646",36189,13],["J241",11296,5],["J233",11284,8],["J518",30157,460],["J148",6046,8],["J068",125,9],["J342",17874,10],["J093",200,1],["J299",11408,2],["J279",11359,10],["J038",75,409],["J584",30244,9],["J776",41895,5],["J276",11345,7],["J489",24270,42],["J020",24,13],["J099",207,9],["J246",11306,36],["J657",36199,30],["J059",110,8],["J660",36199,37],["J428",24168,7],["J087",176,3],["J703",41757,13],["J632",36147,417],["J333",17855,3],["J147",6046,1],["J504",30130,9],["J546",30202,29],["J684",36234,7],["J239",11286,4],["J362",17904,10],["J469",24236,37],["J437",24197,39],["J311",17800,6],["J637",36172,48],["J735",41817,348],["J331",17845,2],["J073",148,5],["J663",36201,16],["J034",70,10],["J084",171,9],["J648",36189,6],["J680",36233,30],["J118",5969,270],["J752",41863,306],["J003",0,33],["J213",11257,2],["J479",24256,1],["J742",41835,7],["J318",17817,334],["J008",7,6],["J215",11257,288],["J655",36197,208],["J315",17808,231],["J149",6057,48],["J468",24232,4],["J336",17855,5],["J600",30273,25],["J249",11307,11],["J392",17959,415],["J316",17808,10],["J397",17973,14],["J482",24258,1],["J670",36218,5],["J412",24132,388],["J793",41938,1],["J422",24157,10],["J503",30130,33],["J723",41792,19],["J426",24168,12],["J591",30255,7],["J238",11286,324],["J685",36236,1],["J221",11270,2],["J461",24230,7],["J689",36242,20],["J531",30174,8],["J418",24156,457],["J777",41899,13],["J460",24218,19],["J080",161,36],["J459",24218,7],["J380",17938,45],["J047",91,2],["J042",83,8],["J785",41927,1],["J499",24277,9],["J771",41890,4],["J478",24256,276],["J360",17900,20],["J416",24145,9],["J619",36120,3],["J019",24,4],["J647",36189,1],["J424",24157,7],["J656",36197,8],["J665",36207,8],["J780",41899,38],["J304",17776,3],["J211",11247,10],["J341",17874,6],["J169",6095,15],["J363",17904,27],["J320",17817,19],["J079",161,6],["J265",11331,4],["J088",176,7],["J712",41767,456],["J604",36080,8],["J348",17879,1],["J538",30192,414],["J026",41,37],["J039",75,3],["J371",17927,10],["J094",200,5],["J103",5946,47],["J256",11309,3],["J018",24,408],["J064",112,10],["J104",5946,3],["J236",11284,2],["J470",24236,9],["J615",36113,241],["J156",6062,8],["J076",148,7],["J533",30188,5],["J774",41895,7],["J410",24132,10],["J369",17927,27],["J472",24236,179],["J641",36178,7],["J286",11384,35],["J661",36201,9],["J443",24208,45],["J441",24208,7],["J170",6095,5],["J173",6105,2],["J753",41864,10],["J144",6031,1],["J232",11283,484],["J708",41765,10],["J719",41781,9],["J204",11240,7],["J131",5999,6],["J695",36248,204],["J011",12,5],["J715",41774,318],["J433",24186,7],["J283",11369,11],["J291",11394,2],["J228",11279,9],["J075",148,364],["J757",41872,48],["J691",36242,1],["J458",24218,368],["J694",36248,9],["J285",11384,2],["J310",17800,4],["J675",36232,219],["J067",125,4],["J559",30216,3],["J432",24183,118],["J071",138,7],["J021",30,8],["J628",36138,4],["J642",36178,9],["J748",41848,4],["J312",17800,287],["J205",11243,1],["J198",6132,367],["J175",6105,101],["J344",17874,8],["J611",36109,7],["J702",41757,3],["J706",41765,11],["J166",6092,23],["J425",24168,9],["J253",11309,1],["J551",30204,6],["J534",30188,5],["J222",11270,9],["J678",36233,124],["J141",6031,9],["J457",24218,17],["J032",55,406],["J540",30192,30],["J287",11384,10],["J323",17824,22],["J755",41864,279],["J178",6107,235],["J654",36197,5],["J168",6092,9],["J194",6127,2],["J174",6105,4],["J262",11320,7],["J132",5999,111],["J511",30150,9],["J086",176,12],["J672",36218,366],["J626",36138,18],["J383",17946,14],["J554",30209,6],["J450",24216,6],["J515",30152,135],["J354",17896,10],["J784",41912,5],["J062",112,6],["J442",24208,1],["J607",36095,5],["J202",11240,5],["J352",17886,126],["J682",36234,7],["J207",11243,3],["J357",17900,23],["J529",30174,20],["J209",11247,38],["J183",6111,38],["J484",24258,4],["J614",36113,5],["J481",24258,4],["J517",30157,11],["J014",16,2],["J373",17936,8],["J720",41781,24],["J171",6095,7],["J083",171,38],["J709",41767,34],["J136",6008,10],["J142",6031,9],["J273",11345,5],["J520",30157,45],["J782",41912,9],["J030",55,10],["J588",30245,9],["J640",36172,44],["J575",30238,305],["J167",6092,9],["J430",24183,10],["J049",93,36],["J162",6078,4],["J155",6062,258],["J552",30204,295],["J151",6057,9],["J599",30273,1],["J411",24132,2],["J704",41757,9],["J258",11317,254],["J353",17896,4],["J036",70,3],["J135",6008,445],["J620",36120,49],["J638",36172,489],["J367",17913,2],["J117",5969,34],["J159",6066,6],["J530",30174,1],["J216",11257,5],["J097",207,20],["J525",30171,8],["J390",17959,6],["J247",11306,7],["J701",41757,1],["J707",41765,3],["J182",6111,4],["J509",30150,14],["J180",6107,23],["J467",24232,6],["J092",186,486],["J582",30244,3],["J427",24168,4],["J284",11369,9],["J317",17817,46],["J535",30188,163],["J012",12,294],["J255",11309,313],["J122",5983,3],["J252",11307,338],["J230",11283,8],["J692",36242,354],["J466",24232,13],["J324",17824,8],["J313",17808,9],["J245",11306,7],["J447",24215,5]]</script>
+</div>
+
+<style>
+#ai3163-schedule-playback {
+  --sp-gap: var(--font-size-base, 14px);
+  --sp-running: #BCD9EC;
+  --sp-waiting: #F5DBAA;
+  --sp-done: #BFE2D6;
+  --sp-future: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--sp-gap) * 0.8);
+  min-width: 0;
+}
+#ai3163-schedule-playback .schedule-settings,
+#ai3163-schedule-playback .schedule-transport {
+  justify-content: start;
+}
+#ai3163-schedule-playback .schedule-scrub { display: grid; min-width: 0; }
+#ai3163-schedule-playback .schedule-scrub > span { justify-content: space-between; }
+#ai3163-schedule-playback .schedule-readout { display: grid; gap: calc(var(--sp-gap) * 0.25); }
+#ai3163-schedule-playback #sp-chart { display:block; width: 100%; height: 152px; color: var(--foreground); }
+#ai3163-schedule-playback .schedule-key span { display: inline-flex; gap: 0.4em; align-items: center; }
+#ai3163-schedule-playback .schedule-key i { display: inline-block; width: 0.8em; height: 0.68em; border-radius: 0.12em; }
+#ai3163-schedule-playback .key-future, #ai3163-schedule-playback .lane-future { background: var(--sp-future); fill: var(--sp-future); }
+#ai3163-schedule-playback .key-waiting, #ai3163-schedule-playback .lane-waiting { background: var(--sp-waiting); fill: var(--sp-waiting); }
+#ai3163-schedule-playback .key-running, #ai3163-schedule-playback .lane-running { background: var(--sp-running); fill: var(--sp-running); }
+#ai3163-schedule-playback .key-done, #ai3163-schedule-playback .lane-done { background: var(--sp-done); fill: var(--sp-done); }
+#ai3163-schedule-playback .job-slice { stroke: #255D81; stroke-width: 0.65; }
+#ai3163-schedule-playback .selected-job { stroke-width: 1.65; }
+#ai3163-schedule-playback .axis-line { stroke: var(--border); stroke-width: 1; }
+#ai3163-schedule-playback .cursor-line { stroke: currentColor; stroke-width: 1.4; stroke-dasharray: 3 3; }
+#ai3163-schedule-playback .axis-text { fill: var(--muted-foreground); }
+#ai3163-schedule-playback .mark-text { fill: #000; pointer-events: none; }
+</style>
+
+<script>
+(() => {
+  const root = document.getElementById('ai3163-schedule-playback');
+  const get = (id) => root.querySelector('#sp-' + id);
+  const el = {
+    algo: get('algorithm'), q: get('quantum'), job: get('job'), options: get('job-list'),
+    jobToggle: get('job-toggle'), jobPopup: get('job-popup'), jobCount: get('job-count'),
+    span: get('span'), time: get('time'), scrub: get('scrub'), domain: get('domain'),
+    play: get('play'), next: get('next'), jump: get('jump'), error: get('error'),
+    cpu: get('cpu'), detail: get('detail'), readout: get('readout'), chart: get('chart'),
+    picker: get('picker'), summary: get('picker-summary'), workload: get('workload'),
+    filter: get('filter'), sort: get('sort'), all: get('pick-all'), none: get('pick-none'),
+    apply: get('pick-apply'), count: get('pick-count'), rows: get('pick-rows'), scroll: get('pick-scroll'),
+  };
+  const jobs = JSON.parse(get('jobs-data').textContent)
+    .map(([id, arrival, duration], index) => ({id, arrival, duration, index}));
+  const arrivalJobs = [...jobs].sort((a, b) => a.arrival - b.arrival || a.index - b.index);
+  const jobById = new Map(jobs.map((job) => [job.id, job]));
+  const listSorts = {
+    'arrival-asc': (a, b) => a.arrival - b.arrival || a.index - b.index,
+    'arrival-desc': (a, b) => b.arrival - a.arrival || a.index - b.index,
+    'duration-asc': (a, b) => a.duration - b.duration || a.index - b.index,
+    'duration-desc': (a, b) => b.duration - a.duration || a.index - b.index,
+  };
+  const jobColors = {
+    J004:'#BCD9EC', J001:'#BFE2D6', J002:'#F5DBAA', J003:'#DCD3EE',
+    J007:'#F0BFB7', J005:'#D6E5C1', J006:'#BDE5E9', J008:'#EAD4C2',
+    J010:'#EACBE2', J009:'#CDD5ED', J011:'#EFE5AB', J012:'#CCE6D8',
+    J016:'#C9C5EC', J015:'#BEDDEF', J013:'#EBD8AC', J014:'#DECCE6',
+  };
+  const palette = Object.values(jobColors);
+  const jobColor = (id) => jobColors[id] ?? palette[(Number(id.slice(1)) - 1) % palette.length];
+  const storageKey = 'cpu-scheduling-gantt-en';
+  const allowedSpans = new Set([30,60,240,1200]);
+  const defaults = {algo:'rr', q:10, t:25, job:'J007', span:60, included:null};
+  const state = {...defaults};
+  const names = {future:'Not yet arrived', waiting:'Waiting', running:'Running', done:'Completed'};
+  const fmt = new Intl.NumberFormat('en', {maximumFractionDigits:6, useGrouping:false});
+  const number = (v) => fmt.format(v);
+  const chartText = document.createElement('canvas').getContext('2d');
+  chartText.font = '11px '+getComputedStyle(el.chart).fontFamily;
+  let scheduledJobs = arrivalJobs;
+  let trackableIds = [], matchingIds = [], activeOption = -1;
+  const draft = new Set();
+  let pickerRendered = false;
+
+  function updateWorkload() {
+    const included = state.included && new Set(state.included);
+    scheduledJobs = included ? arrivalJobs.filter((job) => included.has(job.id)) : arrivalJobs;
+    if (included && !included.has(state.job)) state.job = scheduledJobs[0].id;
+    draft.clear();
+    for (const {id} of scheduledJobs) draft.add(id);
+    el.workload.textContent = included
+      ? 'Custom replay · '+scheduledJobs.length+' of '+jobs.length+' jobs'
+      : 'All '+jobs.length+' jobs';
+    trackableIds = scheduledJobs.map((job) => job.id).sort();
+  }
+
+  function updatePickerActions() {
+    const changed = draft.size !== scheduledJobs.length || scheduledJobs.some((job) => !draft.has(job.id));
+    el.count.textContent = draft.size ? draft.size+' of '+jobs.length+' selected' : '0 of '+jobs.length+' selected. Select at least one job.';
+    el.all.disabled = draft.size === jobs.length;
+    el.none.disabled = draft.size === 0;
+    el.apply.disabled = draft.size === 0 || !changed;
+  }
+
+  function renderPicker(resetScroll = false) {
+    const filter = el.filter.value.trim().toUpperCase();
+    const matches = jobs.filter((job) => job.id.includes(filter));
+    const compare = listSorts[el.sort.value];
+    if (compare) matches.sort(compare);
+    el.rows.innerHTML = matches.map(({id, arrival, duration}) =>
+      '<tr><td><input id="pick-'+id+'" type="checkbox" value="'+id+'" aria-label="Include '+id+'"'
+        +(draft.has(id) ? ' checked' : '')+'></td><th scope="row"><label for="pick-'+id+'">'+id
+        +'</label></th><td>'+arrival+'</td><td>'+duration+'</td></tr>'
+    ).join('') || '<tr><td class="workload-empty" colspan="4">No matching jobs</td></tr>';
+    if (resetScroll) el.scroll.scrollTop = 0;
+    updatePickerActions();
+  }
+
+  function simulate(jobs, algo, quantum) {
+    const segments = [];
+    const byJob = new Map(jobs.map((job) => [job.id, {segments:[], finished:0}]));
+    const queue = [];
+    let pending = 0, head = 0, time = 0;
+    function admit() {
+      while (pending < jobs.length && jobs[pending].arrival <= time) {
+        const job = jobs[pending++];
+        queue.push({job, remaining:job.duration});
+      }
+    }
+    function record(id, stop) {
+      const segment = {id, start:time, end:stop};
+      segments.push(segment);
+      time = stop;
+      if (id !== null) byJob.get(id).segments.push(segment);
+    }
+    while (pending < jobs.length || head < queue.length) {
+      admit();
+      if (head === queue.length) {
+        record(null, jobs[pending].arrival);
+        admit();
+      }
+      const entry = queue[head++];
+      const used = algo === 'fcfs' ? entry.remaining : Math.min(entry.remaining, quantum);
+      record(entry.job.id, time + used);
+      entry.remaining -= used;
+      admit();
+      if (entry.remaining > 0) queue.push(entry);
+      else byJob.get(entry.job.id).finished = time;
+      if (head > 4096 && head * 2 > queue.length) {
+        queue.splice(0, head);
+        head = 0;
+      }
+    }
+    return {segments, byJob, end:time};
+  }
+
+  function firstEndingAfter(segments, t) {
+    let low=0, high=segments.length;
+    while (low < high) {
+      const middle=(low+high) >>> 1;
+      if (segments[middle].end <= t) low=middle+1;
+      else high=middle;
+    }
+    return low;
+  }
+
+  function jobStatus(job, record, t, active) {
+    const run = record.segments.reduce((sum, part) =>
+      sum + Math.max(0, Math.min(part.end, t) - part.start), 0);
+    const waiting = Math.max(0, Math.min(t, record.finished) - job.arrival - run);
+    let category;
+    if (t < job.arrival) category='future';
+    else if (t >= record.finished) category='done';
+    else category=active?.id === job.id ? 'running' : 'waiting';
+    return {category, waiting, remaining:job.duration-run};
+  }
+
+  function jobLane(job, record, end) {
+    const intervals = [{start:0,end:job.arrival,category:'future'}];
+    let previous = job.arrival;
+    for (const burst of record.segments) {
+      if (burst.start > previous) intervals.push({start:previous,end:burst.start,category:'waiting'});
+      intervals.push({...burst,category:'running'});
+      previous = burst.end;
+    }
+    intervals.push({start:record.finished,end,category:'done'});
+    return intervals;
+  }
+
+  let schedule, selectedLane, raf=0, lastFrame=0, view;
+  let transientTime=0;
+  function syncForm() {
+    el.algo.value=state.algo; el.q.value=state.q; el.job.value=state.job; el.span.value=state.span;
+    el.q.disabled=state.algo==='fcfs';
+  }
+  function configure() {
+    schedule=simulate(scheduledJobs,state.algo,state.q);
+    selectedLane=jobLane(jobById.get(state.job),schedule.byJob.get(state.job),schedule.end);
+    el.scrub.max=schedule.end; el.time.max=schedule.end;
+    el.domain.textContent='0 – '+number(schedule.end);
+    state.t=Math.max(0,Math.min(state.t,schedule.end));
+    draw();
+  }
+  function changing(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    if (saved.algo==='fcfs'||saved.algo==='rr') state.algo=saved.algo;
+    if (Number.isInteger(saved.q)&&saved.q>0) state.q=saved.q;
+    if (typeof saved.t==='number'&&Number.isFinite(saved.t)) state.t=saved.t;
+    if (jobById.has(saved.job)) state.job=saved.job;
+    if (allowedSpans.has(saved.span)) state.span=saved.span;
+    if (Array.isArray(saved.included)) {
+      const included = [...new Set(saved.included.filter((id) => jobById.has(id)))];
+      if (included.length && included.length < jobs.length) state.included = included;
+    }
+  }
+  function remember() {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(state));
+    } catch {
+      // The controls still work when storage is disabled.
+    }
+  }
+
+  function setTime(t, storeValue=true) {
+    if (!Number.isFinite(t)) return;
+    state.t=Math.max(0,Math.min(t,schedule.end));
+    draw();
+    if (storeValue) remember();
+  }
+
+  function draw() {
+    const t=state.t;
+    el.time.value=String(t);
+    el.scrub.value=String(Math.round(t));
+    const timeText = 'Time '+t;
+    el.scrub.setAttribute('aria-valuetext',timeText);
+    const currentIndex=firstEndingAfter(schedule.segments,t);
+    const active=schedule.segments[currentIndex];
+    const job=jobById.get(state.job), record=schedule.byJob.get(state.job);
+    const status=jobStatus(job,record,t,active);
+    el.next.disabled=!active;
+    const cpuStatus = active?.id ? 'CPU running '+active.id : t===schedule.end ? 'All jobs completed' : 'CPU idle';
+    el.cpu.textContent=timeText+' · '+cpuStatus;
+    el.detail.textContent=state.job+' · '+names[status.category]+' · Arrival '+number(job.arrival)
+      +' · Waited '+number(status.waiting)+' · Remaining runtime '+number(status.remaining);
+    const width=Math.floor(el.chart.clientWidth);
+    if (width<180) return;
+    const left=width<450?48:74;
+    const right=width-16, span=Math.min(state.span,schedule.end);
+    const start=Math.max(0,Math.min(t-span/2,schedule.end-span));
+    const end=start+span;
+    const x = (value)=>left+(value-start)*(right-left)/(end-start);
+    view={start,end,left,right,width};
+    el.chart.setAttribute('viewBox','0 0 '+width+' 152');
+    const parts=[];
+    const mark=(xx, yy, txt, css, align='start') =>
+      parts.push('<text class="'+css+'" x="'+xx+'" y="'+yy+'" text-anchor="'+align+'" font-size="11px">'+txt+'</text>');
+    const line=(x1,y1,x2,y2,css) =>
+      parts.push('<line class="'+css+'" x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'"/>');
+    const increment=span/(width<480?4:6);
+    const magnitude=10**Math.floor(Math.log10(increment));
+    const step=Math.max(1,([1,2,3,5,10].find((n)=>n*magnitude>=increment)||10)*magnitude);
+    for (let tick=Math.ceil(start/step)*step; tick<=end; tick+=step) {
+      const xx=x(tick);
+      line(xx,16,xx,114,'axis-line');
+      mark(xx,132,number(tick),'axis-text','middle');
+    }
+    function drawLane(items,y,selected) {
+      const from=firstEndingAfter(items,start);
+      for (let i=from; i<items.length && items[i].start<end; i++) {
+        const segment=items[i];
+        const clipStart=Math.max(segment.start,start);
+        const clipEnd=Math.min(segment.end,end);
+        const px=x(clipStart), segmentWidth=x(clipEnd)-px;
+        if (segmentWidth<=0) continue;
+        const isJobSlice = !selected && Boolean(segment.id);
+        const cssClass = isJobSlice
+          ? (segment.id === state.job ? 'job-slice selected-job' : 'job-slice')
+          : 'lane-' + (selected ? segment.category : 'future');
+        const fill = isJobSlice ? ' fill="' + jobColor(segment.id) + '"' : '';
+        const text=selected?names[segment.category]:segment.id||'CPU idle';
+        const tooltip=text+' ['+number(segment.start)+', '+number(segment.end)+')';
+        parts.push('<rect class="'+cssClass+'"'+fill+' x="'+(px+0.45)+'" y="'+y
+          +'" width="'+Math.max(0.1,segmentWidth-0.9)+'" height="29" rx="2"><title>'+tooltip+'</title></rect>');
+        if (segmentWidth>=Math.max(33,chartText.measureText(text).width+10)) mark(px+segmentWidth/2,y+19,text,'mark-text','middle');
+      }
+    }
+    drawLane(schedule.segments,23,false);
+    drawLane(selectedLane,69,true);
+    mark(2,42,'CPU','mark-text');
+    mark(2,88,state.job,'mark-text');
+    line(left,114,right,114,'axis-line');
+    line(x(t),12,x(t),114,'cursor-line');
+    mark(right,149,'Simulation time units','axis-text','end');
+    el.chart.innerHTML=parts.join('');
+    el.chart.setAttribute('aria-label',timeText+'. '+cpuStatus+'. '+state.job+' · '+names[status.category]+'.');
+  }
+
+  function pause() {
+    if (raf) cancelAnimationFrame(raf);
+    raf=0; lastFrame=0;
+    el.play.textContent='Play';
+    el.play.setAttribute('aria-pressed','false');
+    el.readout.setAttribute('aria-live','polite');
+  }
+  function playback(stamp) {
+    if (!lastFrame) lastFrame=stamp;
+    transientTime+=Math.min(45,stamp-lastFrame)*Math.max(12,state.span/3)/1000;
+    lastFrame=stamp;
+    const next=Math.min(schedule.end,Math.floor(transientTime));
+    if (next!==state.t) setTime(next,false);
+    if (next>=schedule.end) { pause(); remember(); return; }
+    raf=requestAnimationFrame(playback);
+  }
+  function problem(message='', field=null) {
+    el.error.hidden=!message;
+    el.error.textContent=message;
+    for (const item of [el.q,el.job,el.time]) item.setAttribute('aria-invalid',item===field?'true':'false');
+  }
+  el.picker.addEventListener('toggle',()=>{
+    if (el.picker.open && !pickerRendered) {
+      renderPicker(true);
+      pickerRendered = true;
+    }
+  });
+  el.filter.addEventListener('input',()=>renderPicker(true));
+  el.sort.addEventListener('change',()=>renderPicker(true));
+  el.rows.addEventListener('change',(event)=>{
+    const checkbox = event.target;
+    if (!checkbox.matches('input[type="checkbox"]')) return;
+    if (checkbox.checked) draft.add(checkbox.value);
+    else draft.delete(checkbox.value);
+    updatePickerActions();
+  });
+  el.all.addEventListener('click',()=>{
+    for (const {id} of jobs) draft.add(id);
+    renderPicker();
+  });
+  el.none.addEventListener('click',()=>{
+    draft.clear();
+    renderPicker();
+  });
+  el.apply.addEventListener('click',()=>{
+    pause(); problem();
+    state.included = draft.size === jobs.length ? null : [...draft];
+    updateWorkload();
+    state.t = state.included ? scheduledJobs[0].arrival : 0;
+    syncForm(); configure(); remember();
+    renderPicker();
+    el.picker.open = false;
+    el.summary.focus();
+  });
+  el.algo.addEventListener('change',()=>{
+    pause(); problem(); state.algo=el.algo.value; syncForm(); configure(); remember();
+  });
+  el.q.addEventListener('change',()=>{
+    pause();
+    const q=Number(el.q.value);
+    if (!Number.isInteger(q)||q<1) { problem('Enter a positive integer for the RR quantum.',el.q); return; }
+    problem(); state.q=q; configure(); remember();
+  });
+  function trackJob(id) {
+    pause();
+    if (!jobById.has(id)) { problem('Enter a valid job ID, such as J007.',el.job); return; }
+    if (!schedule.byJob.has(id)) { problem(id+' is excluded from this replay. Choose a job included in the workload.',el.job); return; }
+    problem(); state.job=id; el.job.value=id;
+    selectedLane=jobLane(jobById.get(id),schedule.byJob.get(id),schedule.end); draw(); remember();
+  }
+
+  function setTrackerExpanded(expanded) {
+    el.jobPopup.hidden = !expanded;
+    el.job.setAttribute('aria-expanded', String(expanded));
+    el.jobToggle.setAttribute('aria-expanded', String(expanded));
+    el.job.removeAttribute('aria-activedescendant');
+    activeOption = -1;
+  }
+
+  function showTrackableIds(query = '') {
+    const search = query.trim().toUpperCase();
+    matchingIds = trackableIds.filter((id) => id.includes(search));
+    el.options.innerHTML = matchingIds.map((id) =>
+      '<li id="track-'+id+'" role="option" data-job="'+id+'" aria-selected="'+(id===state.job)+'">'+id+'</li>'
+    ).join('');
+    el.jobCount.textContent = matchingIds.length
+      ? matchingIds.length+' '+(search ? 'matching' : 'trackable')+' '+(matchingIds.length===1 ? 'job' : 'jobs')
+      : 'No matching jobs';
+    setTrackerExpanded(true);
+    el.options.scrollTop = 0;
+  }
+
+  function chooseTrackedJob(id) {
+    trackJob(id);
+    setTrackerExpanded(false);
+  }
+
+  el.job.addEventListener('focus',()=>{
+    showTrackableIds();
+    el.job.select();
+  });
+  el.job.addEventListener('click',()=>{
+    if (el.jobPopup.hidden) showTrackableIds();
+  });
+  el.job.addEventListener('input',()=>showTrackableIds(el.job.value));
+  el.job.addEventListener('change',()=>{
+    const id = el.job.value.trim().toUpperCase();
+    if (id !== state.job) trackJob(id);
+    else el.job.value = state.job;
+  });
+  el.job.addEventListener('blur',()=>setTrackerExpanded(false));
+  el.jobToggle.addEventListener('mousedown',(event)=>event.preventDefault());
+  el.jobToggle.addEventListener('click',()=>{
+    if (!el.jobPopup.hidden) { setTrackerExpanded(false); return; }
+    if (document.activeElement !== el.job) el.job.focus({preventScroll:true});
+    else showTrackableIds();
+    el.job.select();
+  });
+  el.options.addEventListener('mousedown',(event)=>event.preventDefault());
+  el.options.addEventListener('click',(event)=>{
+    const option = event.target.closest('[data-job]');
+    if (option) chooseTrackedJob(option.dataset.job);
+  });
+  el.job.addEventListener('keydown',(event)=>{
+    if (event.isComposing) return;
+    if (event.key==='ArrowDown'||event.key==='ArrowUp') {
+      event.preventDefault();
+      if (el.jobPopup.hidden) showTrackableIds();
+      if (!matchingIds.length) return;
+      const direction = event.key==='ArrowDown' ? 1 : -1;
+      el.options.children[activeOption]?.classList.remove('tracker-option-active');
+      const next = activeOption<0 && direction<0 ? matchingIds.length-1 : activeOption+direction;
+      activeOption = Math.max(0,Math.min(next,matchingIds.length-1));
+      const option = el.options.children[activeOption];
+      option.classList.add('tracker-option-active');
+      el.job.setAttribute('aria-activedescendant',option.id);
+      option.scrollIntoView({block:'nearest'});
+    } else if (event.key==='Enter'&&!el.jobPopup.hidden) {
+      event.preventDefault();
+      const id = matchingIds[activeOption] || (matchingIds.length===1
+        ? matchingIds[0] : el.job.value.trim().toUpperCase());
+      chooseTrackedJob(id);
+    } else if (event.key==='Escape'&&!el.jobPopup.hidden) {
+      event.preventDefault();
+      el.job.value = state.job;
+      setTrackerExpanded(false);
+    }
+  });
+  el.span.addEventListener('change',()=>{ state.span=Number(el.span.value); draw(); remember(); });
+  el.time.addEventListener('change',()=>{
+    pause();
+    const time=el.time.valueAsNumber;
+    if (!Number.isFinite(time)||time<0||time>schedule.end) {
+      problem('Enter a time from 0 to '+number(schedule.end)+'.',el.time); return;
+    }
+    problem(); setTime(time);
+  });
+  el.scrub.addEventListener('input',()=>{ pause(); problem(); setTime(Number(el.scrub.value),false); });
+  el.scrub.addEventListener('change',remember);
+  el.next.addEventListener('click',()=>{
+    const active=schedule.segments[firstEndingAfter(schedule.segments,state.t)];
+    if (active) { pause(); problem(); setTime(active.end); }
+  });
+  el.jump.addEventListener('click',()=>{
+    pause(); problem(); setTime(schedule.byJob.get(state.job).segments[0].start);
+  });
+  el.play.addEventListener('click',()=>{
+    if (raf) { pause(); remember(); return; }
+    if (state.t===schedule.end) setTime(0,false);
+    transientTime=state.t;
+    el.play.textContent='Pause'; el.play.setAttribute('aria-pressed','true');
+    el.readout.setAttribute('aria-live','off');
+    raf=requestAnimationFrame(playback);
+  });
+  el.chart.addEventListener('click',(event)=>{
+    const bounds=el.chart.getBoundingClientRect();
+    if (!view) return;
+    const x=(event.clientX-bounds.left)*view.width/bounds.width;
+    if (x<view.left||x>view.right) return;
+    pause(); problem();
+    setTime(Math.round((view.start+(x-view.left)/(view.right-view.left)*(view.end-view.start))*10)/10);
+  });
+  try {
+    changing(JSON.parse(sessionStorage.getItem(storageKey)));
+  } catch {
+    // Use the defaults when there is no readable session.
+  }
+  updateWorkload(); syncForm(); configure();
+  new ResizeObserver(draw).observe(el.chart);
+})();
+</script>
+  </main>
+</body>
+</html>
