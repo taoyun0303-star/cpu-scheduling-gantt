@@ -60,6 +60,25 @@
     #ai3163-schedule-playback #sp-chart { font-family: var(--chart-font); }
     #ai3163-schedule-playback .schedule-key { gap: 5px 15px; }
     .cursor-interaction { cursor: crosshair; }
+    .tracker-box { position: relative; }
+    .tracker-box input { padding-inline-end: 43px; }
+    .tracker-toggle {
+      position: absolute; inset-block: 1px; inset-inline-end: 1px;
+      width: 40px; color: #255d81; background: transparent; border: 0;
+      border-radius: 0 5px 5px 0; cursor: pointer; font-size: 14px;
+    }
+    .tracker-toggle:hover { background: #eff6fb; }
+    .tracker-popup {
+      position: absolute; inset-inline: 0; top: calc(100% + 5px); z-index: 2;
+      color: #172832; background: #fff; border: 1px solid #becdd7;
+      border-radius: 6px; box-shadow: 0 5px 16px #15293820;
+    }
+    .tracker-count { padding: 6px 9px; color: #4c626e; font-size: .8rem; border-bottom: 1px solid var(--border); }
+    .tracker-list { max-height: 205px; overflow-y: auto; list-style: none; padding: 0; margin: 0; }
+    .tracker-list:empty { display: none; }
+    .tracker-list li { padding: 7px 10px; cursor: pointer; }
+    .tracker-list li[aria-selected="true"] { font-weight: 700; }
+    .tracker-list li:hover, .tracker-list .tracker-option-active { background: #e7f2f9; }
     .workload-picker { border: 1px solid var(--border); border-radius: 8px; }
     .workload-summary {
       display: list-item; padding: 10px 14px; cursor: pointer;
@@ -147,10 +166,20 @@
     <label class="form-label">RR 时间片（正整数）
       <input class="form-control" id="sp-quantum" type="number" min="1" step="1" value="10">
     </label>
-    <label class="form-label">追踪作业编号
-      <input class="form-control" id="sp-job" type="text" list="sp-job-list" value="J007" autocomplete="off" spellcheck="false">
-    </label>
-    <datalist id="sp-job-list"></datalist>
+    <div class="form-label">
+      <label for="sp-job">追踪作业编号</label>
+      <div class="tracker-box">
+        <input class="form-control" id="sp-job" type="text" value="J007" placeholder="输入作业编号"
+          role="combobox" aria-autocomplete="list" aria-controls="sp-job-list" aria-expanded="false"
+          autocomplete="off" spellcheck="false">
+        <button class="tracker-toggle" id="sp-job-toggle" type="button" tabindex="-1"
+          aria-label="展开或收起作业列表" aria-controls="sp-job-list" aria-expanded="false">▼</button>
+        <div class="tracker-popup" id="sp-job-popup" hidden>
+          <div class="tracker-count" id="sp-job-count" role="status"></div>
+          <ul class="tracker-list" id="sp-job-list" role="listbox" aria-label="可追踪作业"></ul>
+        </div>
+      </div>
+    </div>
     <label class="form-label">显示范围
       <select class="form-select" id="sp-span">
         <option value="30">30 个时间单位</option>
@@ -229,6 +258,7 @@
   const get = (id) => root.querySelector('#sp-' + id);
   const el = {
     algo: get('algorithm'), q: get('quantum'), job: get('job'), options: get('job-list'),
+    jobToggle: get('job-toggle'), jobPopup: get('job-popup'), jobCount: get('job-count'),
     span: get('span'), time: get('time'), scrub: get('scrub'), domain: get('domain'),
     play: get('play'), next: get('next'), jump: get('jump'), error: get('error'),
     cpu: get('cpu'), detail: get('detail'), readout: get('readout'), chart: get('chart'),
@@ -262,6 +292,7 @@
   const fmt = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:6, useGrouping:false});
   const number = (v) => fmt.format(v);
   let scheduledJobs = arrivalJobs;
+  let trackableIds = [], matchingIds = [], activeOption = -1;
   const draft = new Set();
   let pickerRendered = false;
 
@@ -274,12 +305,7 @@
     el.workload.textContent = included
       ? '自选回放 · '+scheduledJobs.length+' / '+jobs.length+' 个作业'
       : '全部 '+jobs.length+' 个作业';
-    const options = scheduledJobs.map((job) => job.id).sort();
-    el.options.replaceChildren(...options.map((id) => {
-      const option = document.createElement('option');
-      option.value = id;
-      return option;
-    }));
+    trackableIds = scheduledJobs.map((job) => job.id).sort();
   }
 
   function updatePickerActions() {
@@ -545,13 +571,90 @@
     if (!Number.isInteger(q)||q<1) { problem('请输入大于 0 的整数时间片。',el.q); return; }
     problem(); state.q=q; configure(); remember();
   });
-  el.job.addEventListener('change',()=>{
+  function trackJob(id) {
     pause();
-    const id=el.job.value.trim().toUpperCase();
     if (!jobById.has(id)) { problem('请输入有效的作业编号，例如 J007。',el.job); return; }
     if (!schedule.byJob.has(id)) { problem(id+' 未参与当前回放，请选择已参与的作业。',el.job); return; }
     problem(); state.job=id; el.job.value=id;
     selectedLane=jobLane(jobById.get(id),schedule.byJob.get(id),schedule.end); draw(); remember();
+  }
+
+  function setTrackerExpanded(expanded) {
+    el.jobPopup.hidden = !expanded;
+    el.job.setAttribute('aria-expanded', String(expanded));
+    el.jobToggle.setAttribute('aria-expanded', String(expanded));
+    el.job.removeAttribute('aria-activedescendant');
+    activeOption = -1;
+  }
+
+  function showTrackableIds(query = '') {
+    const search = query.trim().toUpperCase();
+    matchingIds = trackableIds.filter((id) => id.includes(search));
+    el.options.innerHTML = matchingIds.map((id) =>
+      '<li id="track-'+id+'" role="option" data-job="'+id+'" aria-selected="'+(id===state.job)+'">'+id+'</li>'
+    ).join('');
+    el.jobCount.textContent = matchingIds.length
+      ? matchingIds.length+(search ? ' 个匹配作业' : ' 个可追踪作业')
+      : '没有匹配的作业';
+    setTrackerExpanded(true);
+    el.options.scrollTop = 0;
+  }
+
+  function chooseTrackedJob(id) {
+    trackJob(id);
+    setTrackerExpanded(false);
+  }
+
+  el.job.addEventListener('focus',()=>{
+    showTrackableIds();
+    el.job.select();
+  });
+  el.job.addEventListener('click',()=>{
+    if (el.jobPopup.hidden) showTrackableIds();
+  });
+  el.job.addEventListener('input',()=>showTrackableIds(el.job.value));
+  el.job.addEventListener('change',()=>{
+    const id = el.job.value.trim().toUpperCase();
+    if (id !== state.job) trackJob(id);
+    else el.job.value = state.job;
+  });
+  el.job.addEventListener('blur',()=>setTrackerExpanded(false));
+  el.jobToggle.addEventListener('mousedown',(event)=>event.preventDefault());
+  el.jobToggle.addEventListener('click',()=>{
+    if (!el.jobPopup.hidden) { setTrackerExpanded(false); return; }
+    if (document.activeElement !== el.job) el.job.focus({preventScroll:true});
+    else showTrackableIds();
+    el.job.select();
+  });
+  el.options.addEventListener('mousedown',(event)=>event.preventDefault());
+  el.options.addEventListener('click',(event)=>{
+    const option = event.target.closest('[data-job]');
+    if (option) chooseTrackedJob(option.dataset.job);
+  });
+  el.job.addEventListener('keydown',(event)=>{
+    if (event.isComposing) return;
+    if (event.key==='ArrowDown'||event.key==='ArrowUp') {
+      event.preventDefault();
+      if (el.jobPopup.hidden) showTrackableIds();
+      if (!matchingIds.length) return;
+      const direction = event.key==='ArrowDown' ? 1 : -1;
+      el.options.children[activeOption]?.classList.remove('tracker-option-active');
+      const next = activeOption<0 && direction<0 ? matchingIds.length-1 : activeOption+direction;
+      activeOption = Math.max(0,Math.min(next,matchingIds.length-1));
+      const option = el.options.children[activeOption];
+      option.classList.add('tracker-option-active');
+      el.job.setAttribute('aria-activedescendant',option.id);
+      option.scrollIntoView({block:'nearest'});
+    } else if (event.key==='Enter'&&!el.jobPopup.hidden) {
+      event.preventDefault();
+      const id = matchingIds[activeOption] || (matchingIds.length===1
+        ? matchingIds[0] : el.job.value.trim().toUpperCase());
+      chooseTrackedJob(id);
+    } else if (event.key==='Escape'&&!el.jobPopup.hidden) {
+      event.preventDefault();
+      el.job.value = state.job;
+      setTrackerExpanded(false);
+    }
   });
   el.span.addEventListener('change',()=>{ state.span=Number(el.span.value); draw(); remember(); });
   el.time.addEventListener('change',()=>{
