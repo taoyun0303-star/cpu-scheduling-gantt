@@ -60,6 +60,32 @@
     #ai3163-schedule-playback #sp-chart { font-family: var(--chart-font); }
     #ai3163-schedule-playback .schedule-key { gap: 5px 15px; }
     .cursor-interaction { cursor: crosshair; }
+    .workload-picker { border: 1px solid var(--border); border-radius: 8px; }
+    .workload-summary {
+      display: list-item; padding: 10px 14px; cursor: pointer;
+      color: #174a6d; background: #f4f8fb; border-radius: 7px;
+    }
+    .workload-summary > span { font-weight: 650; }
+    .workload-summary > small { margin-inline-start: 8px; font-size: .85rem; color: #304e5f; }
+    .workload-picker[open] .workload-summary { border-radius: 7px 7px 0 0; }
+    .workload-panel { display: grid; gap: 10px; padding: 12px 14px 14px; }
+    .workload-panel p { margin: 0; }
+    .workload-actions .btn-primary { margin-inline-start: auto; }
+    .workload-scroll { max-height: 267px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+    .workload-table { width: 100%; border-spacing: 0; font-size: .9rem; }
+    .workload-table th, .workload-table td { padding: 6px 10px; text-align: left; }
+    .workload-table thead { position: sticky; top: 0; background: #eff5f9; color: #223c4b; }
+    .workload-table tbody tr:nth-child(even) { background: #f7fafc; }
+    .workload-table :is(th,td):nth-child(n+3) { text-align: right; }
+    .workload-table input { width: 16px; height: 16px; margin: 0 3px; vertical-align: middle; accent-color: #255d81; }
+    .workload-table label { cursor: pointer; }
+    .workload-table .workload-empty { color: var(--muted-foreground); text-align: center; }
+    @media(max-width:410px) {
+      .workload-panel { padding: 10px; }
+      .workload-panel .viz-controls .form-label { flex-basis: 100%; }
+      .workload-table th, .workload-table td { padding-inline: 6px; }
+      .workload-actions .btn-primary { margin-inline-start: 0; }
+    }
     @media(max-width:610px) {
       main { padding: 23px 16px 26px; }
       .viz-controls .form-label { flex-basis: 130px; }
@@ -76,7 +102,41 @@
   <main aria-label="作业调度演示">
     <div id="ai3163-schedule-playback">
   <h1>CPU 调度回放</h1>
-  <p class="schedule-context">同一批 800 个作业，切换 FCFS 或 RR 查看任意时刻。</p>
+  <p class="schedule-context">按时刻查看 FCFS 和 RR 的运行状态。</p>
+  <details class="workload-picker" id="sp-picker">
+    <summary class="workload-summary" id="sp-picker-summary">
+      <span>选择参与调度的作业</span><small id="sp-workload"></small>
+    </summary>
+    <div class="workload-panel">
+      <p class="text-small text-muted">勾选作业后点击「应用选择」。列表排序方便挑选，调度仍使用各作业的原始到达时间。</p>
+      <div class="viz-controls">
+        <label class="form-label">筛选作业编号
+          <input class="form-control" id="sp-filter" type="search" placeholder="例如 J007" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="form-label">列表排序
+          <select class="form-select" id="sp-sort">
+            <option value="csv">CSV 原顺序</option>
+            <option value="arrival-asc">到达时间 · 从早到晚</option>
+            <option value="arrival-desc">到达时间 · 从晚到早</option>
+            <option value="duration-asc">运行时长 · 从短到长</option>
+            <option value="duration-desc">运行时长 · 从长到短</option>
+          </select>
+        </label>
+      </div>
+      <div class="viz-row workload-actions">
+        <button class="btn" id="sp-pick-all" type="button">全选</button>
+        <button class="btn" id="sp-pick-none" type="button">清空</button>
+        <span class="text-small tabular-nums" id="sp-pick-count" role="status"></span>
+        <button class="btn btn-primary" id="sp-pick-apply" type="button">应用选择</button>
+      </div>
+      <div class="workload-scroll" id="sp-pick-scroll" role="region" aria-label="候选作业列表" tabindex="0">
+        <table class="workload-table tabular-nums">
+          <thead><tr><th scope="col">参与</th><th scope="col">作业编号</th><th scope="col">到达时间</th><th scope="col">运行时长</th></tr></thead>
+          <tbody id="sp-pick-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
   <div class="viz-controls schedule-settings">
     <label class="form-label">算法
       <select class="form-select" id="sp-algorithm">
@@ -87,7 +147,7 @@
     <label class="form-label">RR 时间片（正整数）
       <input class="form-control" id="sp-quantum" type="number" min="1" step="1" value="10">
     </label>
-    <label class="form-label">查作业编号
+    <label class="form-label">追踪作业编号
       <input class="form-control" id="sp-job" type="text" list="sp-job-list" value="J007" autocomplete="off" spellcheck="false">
     </label>
     <datalist id="sp-job-list"></datalist>
@@ -172,11 +232,20 @@
     span: get('span'), time: get('time'), scrub: get('scrub'), domain: get('domain'),
     play: get('play'), next: get('next'), jump: get('jump'), error: get('error'),
     cpu: get('cpu'), detail: get('detail'), readout: get('readout'), chart: get('chart'),
+    picker: get('picker'), summary: get('picker-summary'), workload: get('workload'),
+    filter: get('filter'), sort: get('sort'), all: get('pick-all'), none: get('pick-none'),
+    apply: get('pick-apply'), count: get('pick-count'), rows: get('pick-rows'), scroll: get('pick-scroll'),
   };
   const jobs = JSON.parse(get('jobs-data').textContent)
-    .map(([id, arrival, duration], index) => ({id, arrival, duration, index}))
-    .sort((a, b) => a.arrival - b.arrival || a.index - b.index);
+    .map(([id, arrival, duration], index) => ({id, arrival, duration, index}));
+  const arrivalJobs = [...jobs].sort((a, b) => a.arrival - b.arrival || a.index - b.index);
   const jobById = new Map(jobs.map((job) => [job.id, job]));
+  const listSorts = {
+    'arrival-asc': (a, b) => a.arrival - b.arrival || a.index - b.index,
+    'arrival-desc': (a, b) => b.arrival - a.arrival || a.index - b.index,
+    'duration-asc': (a, b) => a.duration - b.duration || a.index - b.index,
+    'duration-desc': (a, b) => b.duration - a.duration || a.index - b.index,
+  };
   const jobColors = {
     J004:'#BCD9EC', J001:'#BFE2D6', J002:'#F5DBAA', J003:'#DCD3EE',
     J007:'#F0BFB7', J005:'#D6E5C1', J006:'#BDE5E9', J008:'#EAD4C2',
@@ -187,18 +256,55 @@
   const jobColor = (id) => jobColors[id] ?? palette[(Number(id.slice(1)) - 1) % palette.length];
   const storageKey = 'cpu-scheduling-gantt';
   const allowedSpans = new Set([30,60,240,1200]);
-  const defaults = {algo:'rr', q:10, t:25, job:'J007', span:60};
+  const defaults = {algo:'rr', q:10, t:25, job:'J007', span:60, included:null};
   const state = {...defaults};
   const names = {future:'未到达', waiting:'就绪等待', running:'正在运行', done:'已完成'};
   const fmt = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:6, useGrouping:false});
   const number = (v) => fmt.format(v);
-  el.options.replaceChildren(...Array.from(jobById.keys()).sort().map((id) => {
-    const node = document.createElement('option');
-    node.value = id;
-    return node;
-  }));
+  let scheduledJobs = arrivalJobs;
+  const draft = new Set();
+  let pickerRendered = false;
 
-  function simulate(algo, quantum) {
+  function updateWorkload() {
+    const included = state.included && new Set(state.included);
+    scheduledJobs = included ? arrivalJobs.filter((job) => included.has(job.id)) : arrivalJobs;
+    if (included && !included.has(state.job)) state.job = scheduledJobs[0].id;
+    draft.clear();
+    for (const {id} of scheduledJobs) draft.add(id);
+    el.workload.textContent = included
+      ? '自选回放 · '+scheduledJobs.length+' / '+jobs.length+' 个作业'
+      : '全部 '+jobs.length+' 个作业';
+    const options = scheduledJobs.map((job) => job.id).sort();
+    el.options.replaceChildren(...options.map((id) => {
+      const option = document.createElement('option');
+      option.value = id;
+      return option;
+    }));
+  }
+
+  function updatePickerActions() {
+    const changed = draft.size !== scheduledJobs.length || scheduledJobs.some((job) => !draft.has(job.id));
+    el.count.textContent = draft.size ? '已选 '+draft.size+' / '+jobs.length : '已选 0 / '+jobs.length+'，至少勾选 1 个';
+    el.all.disabled = draft.size === jobs.length;
+    el.none.disabled = draft.size === 0;
+    el.apply.disabled = draft.size === 0 || !changed;
+  }
+
+  function renderPicker(resetScroll = false) {
+    const filter = el.filter.value.trim().toUpperCase();
+    const matches = jobs.filter((job) => job.id.includes(filter));
+    const compare = listSorts[el.sort.value];
+    if (compare) matches.sort(compare);
+    el.rows.innerHTML = matches.map(({id, arrival, duration}) =>
+      '<tr><td><input id="pick-'+id+'" type="checkbox" value="'+id+'" aria-label="参与调度 '+id+'"'
+        +(draft.has(id) ? ' checked' : '')+'></td><th scope="row"><label for="pick-'+id+'">'+id
+        +'</label></th><td>'+arrival+'</td><td>'+duration+'</td></tr>'
+    ).join('') || '<tr><td class="workload-empty" colspan="4">没有匹配的作业</td></tr>';
+    if (resetScroll) el.scroll.scrollTop = 0;
+    updatePickerActions();
+  }
+
+  function simulate(jobs, algo, quantum) {
     const segments = [];
     const byJob = new Map(jobs.map((job) => [job.id, {segments:[], finished:0}]));
     const queue = [];
@@ -276,7 +382,7 @@
     el.q.disabled=state.algo==='fcfs';
   }
   function configure() {
-    schedule=simulate(state.algo,state.q);
+    schedule=simulate(scheduledJobs,state.algo,state.q);
     selectedLane=jobLane(jobById.get(state.job),schedule.byJob.get(state.job),schedule.end);
     el.scrub.max=schedule.end; el.time.max=schedule.end;
     el.domain.textContent='0 – '+number(schedule.end);
@@ -290,6 +396,10 @@
     if (typeof saved.t==='number'&&Number.isFinite(saved.t)) state.t=saved.t;
     if (jobById.has(saved.job)) state.job=saved.job;
     if (allowedSpans.has(saved.span)) state.span=saved.span;
+    if (Array.isArray(saved.included)) {
+      const included = [...new Set(saved.included.filter((id) => jobById.has(id)))];
+      if (included.length && included.length < jobs.length) state.included = included;
+    }
   }
   function remember() {
     try {
@@ -333,9 +443,9 @@
       parts.push('<text class="'+css+'" x="'+xx+'" y="'+yy+'" text-anchor="'+align+'" font-size="11px">'+txt+'</text>');
     const line=(x1,y1,x2,y2,css) =>
       parts.push('<line class="'+css+'" x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'"/>');
-    const increment=state.span/(width<480?4:6);
+    const increment=span/(width<480?4:6);
     const magnitude=10**Math.floor(Math.log10(increment));
-    const step=([1,2,3,5,10].find((n)=>n*magnitude>=increment)||10)*magnitude;
+    const step=Math.max(1,([1,2,3,5,10].find((n)=>n*magnitude>=increment)||10)*magnitude);
     for (let tick=Math.ceil(start/step)*step; tick<=end; tick+=step) {
       const xx=x(tick);
       line(xx,16,xx,114,'axis-line');
@@ -393,6 +503,39 @@
     el.error.textContent=message;
     for (const item of [el.q,el.job,el.time]) item.setAttribute('aria-invalid',item===field?'true':'false');
   }
+  el.picker.addEventListener('toggle',()=>{
+    if (el.picker.open && !pickerRendered) {
+      renderPicker(true);
+      pickerRendered = true;
+    }
+  });
+  el.filter.addEventListener('input',()=>renderPicker(true));
+  el.sort.addEventListener('change',()=>renderPicker(true));
+  el.rows.addEventListener('change',(event)=>{
+    const checkbox = event.target;
+    if (!checkbox.matches('input[type="checkbox"]')) return;
+    if (checkbox.checked) draft.add(checkbox.value);
+    else draft.delete(checkbox.value);
+    updatePickerActions();
+  });
+  el.all.addEventListener('click',()=>{
+    for (const {id} of jobs) draft.add(id);
+    renderPicker();
+  });
+  el.none.addEventListener('click',()=>{
+    draft.clear();
+    renderPicker();
+  });
+  el.apply.addEventListener('click',()=>{
+    pause(); problem();
+    state.included = draft.size === jobs.length ? null : [...draft];
+    updateWorkload();
+    state.t = state.included ? scheduledJobs[0].arrival : 0;
+    syncForm(); configure(); remember();
+    renderPicker();
+    el.picker.open = false;
+    el.summary.focus();
+  });
   el.algo.addEventListener('change',()=>{
     pause(); problem(); state.algo=el.algo.value; syncForm(); configure(); remember();
   });
@@ -406,6 +549,7 @@
     pause();
     const id=el.job.value.trim().toUpperCase();
     if (!jobById.has(id)) { problem('请输入有效的作业编号，例如 J007。',el.job); return; }
+    if (!schedule.byJob.has(id)) { problem(id+' 未参与当前回放，请选择已参与的作业。',el.job); return; }
     problem(); state.job=id; el.job.value=id;
     selectedLane=jobLane(jobById.get(id),schedule.byJob.get(id),schedule.end); draw(); remember();
   });
@@ -448,7 +592,7 @@
   } catch {
     // Use the defaults when there is no readable session.
   }
-  syncForm(); configure();
+  updateWorkload(); syncForm(); configure();
   new ResizeObserver(draw).observe(el.chart);
 })();
 </script>
