@@ -54,16 +54,21 @@
     .text-destructive { color: #8c2523; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .schedule-scrub { border-top: 1px solid #dfe7ef; padding-top: 11px; }
-    #sp-now { margin: 0 0 7px; font-weight: 650; }
-    .readout-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 8px 12px; }
-    .algorithm-card { min-width: 0; padding: 9px 13px; border: 1px solid #cbdde7; border-inline-start: 3px solid #6494af; border-radius: 6px; background: #f1f7fa; }
-    #sp-card-rr { background: #f2f8f5; border-color: #cddfd8; border-inline-start-color: #679b87; }
-    .algorithm-card h2 { margin: 0; color: #21475b; font: bold 1rem/1.25 var(--chart-font); }
-    #sp-card-rr h2 { color: #305a4a; }
-    #sp-rr-quantum { margin-inline-start: 8px; font: normal .82rem/1.4 system-ui, sans-serif; }
-    .algorithm-card p { margin: 3px 0 0; }
-    .cpu-line { font-weight: 650; }
-    .job-line { font-size: .86rem; color: #304e5f; }
+    .readout-table { width: 100%; table-layout: fixed; border-collapse: collapse; color: #192a34; font-size: .92rem; }
+    .readout-table :is(th, td) { padding: 4px 10px; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+    .readout-table tr > :first-child { width: 36%; padding-inline-start: 0; }
+    .readout-table thead { border-bottom: 1px solid #8f9ea6; }
+    .readout-table thead th { padding-bottom: 6px; font: 700 1.06rem/1.4 var(--chart-font); }
+    .readout-table #sp-now { font-family: inherit; font-size: .94rem; font-weight: 600; }
+    .readout-table tbody th { font-weight: 400; }
+    .readout-table tbody tr:last-child > * { border-bottom: 1px solid #d8dfe3; padding-bottom: 7px; }
+    .readout-table #sp-row-cpu > * { padding-top: 7px; }
+    .readout-table #sp-row-cpu td { font-weight: 600; }
+    .readout-table small { display: inline-block; margin-inline-start: .55em; color: #48606b; font: 400 .82rem/1.4 system-ui, sans-serif; }
+    @media (max-width: 560px) {
+      .readout-table :is(th, td) { padding-inline: 5px; }
+      .readout-table small { display: block; margin-inline-start: 0; }
+    }
     .algorithm-heading { font-size: 14px; font-weight: bold; fill: #172832; }
     .lane-label { fill: #304e5f; }
     [hidden] { display: none !important; }
@@ -216,21 +221,7 @@
     <span class="viz-row text-small"><span>全程时间轴</span><span id="sp-domain" class="text-muted tabular-nums"></span></span>
     <input class="form-range" id="sp-scrub" type="range" min="0" step="1" value="25">
   </label>
-  <div id="sp-readout" class="tabular-nums" aria-live="polite" aria-atomic="true">
-    <p id="sp-now"></p>
-    <div class="readout-grid">
-      <section class="algorithm-card" id="sp-card-fcfs" aria-label="FCFS">
-        <h2>FCFS</h2>
-        <p class="cpu-line"></p>
-        <p class="job-line"></p>
-      </section>
-      <section class="algorithm-card" id="sp-card-rr" aria-label="RR">
-        <h2>RR<span id="sp-rr-quantum"></span></h2>
-        <p class="cpu-line"></p>
-        <p class="job-line"></p>
-      </section>
-    </div>
-  </div>
+  <div id="sp-readout" class="tabular-nums" aria-live="polite" aria-atomic="true"></div>
   <svg id="sp-chart" class="cursor-interaction" role="img" aria-label="CPU 执行与选中作业状态的局部时间线；可点击定位"></svg>
   <div class="viz-row text-small schedule-key" aria-label="作业状态图例">
     <span><i class="key-future"></i>未到达</span>
@@ -274,7 +265,7 @@
 #ai3163-schedule-playback .mark-text { font-size: 12px; fill: #000; pointer-events: none; }
 </style>
 
-<script src="./replay.js"></script>
+<script src="./replay.js?v=2"></script>
   </main>
 </body>
 </html>

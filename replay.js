@@ -1,12 +1,29 @@
 (() => {
   const root = document.getElementById('ai3163-schedule-playback');
   const get = (id) => root.querySelector('#sp-' + id);
+  const english = document.documentElement.lang === 'en';
+  const text = (zh, en) => english ? en : zh;
+  get('readout').innerHTML = `
+    <table class="readout-table" aria-label="${text('当前时刻的调度结果', 'Schedule at the current time')}">
+      <thead><tr>
+        <th scope="col" id="sp-now"></th>
+        <th scope="col" id="sp-heading-fcfs">FCFS</th>
+        <th scope="col" id="sp-heading-rr">RR <small id="sp-rr-quantum"></small></th>
+      </tr></thead>
+      <tbody>
+        <tr id="sp-row-cpu"><th scope="row">${text('CPU 上的作业', 'Job on CPU')}</th></tr>
+        <tr id="sp-row-state"><th scope="row"><span id="sp-job-label"></span> <small id="sp-arrival"></small></th></tr>
+        <tr id="sp-row-wait"><th scope="row">${text('等待时间', 'Waiting time')}</th></tr>
+        <tr id="sp-row-time"><th scope="row" id="sp-time-label"></th></tr>
+      </tbody>
+    </table>`;
   const el = {
     algo: get('algorithm'), q: get('quantum'), job: get('job'), options: get('job-list'),
     jobToggle: get('job-toggle'), jobPopup: get('job-popup'), jobCount: get('job-count'),
     span: get('span'), time: get('time'), scrub: get('scrub'), domain: get('domain'),
     play: get('play'), next: get('next'), jump: get('jump'), jumpRR: get('jump-rr'), error: get('error'),
     now: get('now'), quantumLabel: get('rr-quantum'), readout: get('readout'), chart: get('chart'),
+    jobLabel: get('job-label'), arrival: get('arrival'), timeLabel: get('time-label'),
     picker: get('picker'), summary: get('picker-summary'), workload: get('workload'),
     filter: get('filter'), sort: get('sort'), all: get('pick-all'), none: get('pick-none'),
     apply: get('pick-apply'), count: get('pick-count'), rows: get('pick-rows'), scroll: get('pick-scroll'),
@@ -29,16 +46,17 @@
   };
   const palette = Object.values(jobColors);
   const jobColor = (id) => jobColors[id] ?? palette[(Number(id.slice(1)) - 1) % palette.length];
-  const english = document.documentElement.lang === 'en';
-  const text = (zh, en) => english ? en : zh;
   const storageKey = text('cpu-scheduling-gantt', 'cpu-scheduling-gantt-en');
   const allowedSpans = new Set([30,60,240,1200]);
   const state = {mode:'compare', q:10, t:25, job:'J007', span:60, included:null};
   const algorithms = ['fcfs', 'rr'];
-  const cards = {};
+  const columns = {};
   for (const algo of algorithms) {
-    const card = get('card-' + algo);
-    cards[algo] = {element: card, cpu: card.querySelector('.cpu-line'), job: card.querySelector('.job-line')};
+    const column = {heading: get('heading-' + algo)};
+    for (const metric of ['cpu', 'state', 'wait', 'time']) {
+      column[metric] = get('row-' + metric).insertCell();
+    }
+    columns[algo] = column;
   }
   const names = {
     future: text('未到达', 'Not yet arrived'), waiting: text('就绪等待', 'Waiting'),
@@ -173,6 +191,8 @@
   }
   function updateTrackedLanes() {
     const job = jobById.get(state.job);
+    el.jobLabel.textContent = text(job.id + ' 的状态', 'Status of ' + job.id);
+    el.arrival.textContent = text('时刻 ' + number(job.arrival) + ' 到达', 'Arrives at ' + number(job.arrival));
     for (const algo of visibleAlgorithms) {
       const schedule = schedules[algo];
       trackedLanes[algo] = jobLane(job, schedule.byJob.get(job.id), endTime);
@@ -181,7 +201,10 @@
   function configure() {
     const compare = state.mode === 'compare';
     visibleAlgorithms = compare ? algorithms : [state.mode];
-    for (const algo of algorithms) cards[algo].element.hidden = !visibleAlgorithms.includes(algo);
+    for (const algo of algorithms) {
+      const hidden = !visibleAlgorithms.includes(algo);
+      for (const cell of Object.values(columns[algo])) cell.hidden = hidden;
+    }
     el.jump.textContent = compare ? text('FCFS 首次运行', 'First run in FCFS') : genericJumpLabel;
     el.jumpRR.hidden = !compare;
     el.quantumLabel.textContent = text('时间片 ', 'Quantum ') + number(state.q);
@@ -228,21 +251,24 @@
     el.now.textContent=timeText;
     el.scrub.setAttribute('aria-valuetext',timeText);
     const job = jobById.get(state.job);
+    const allFinished = visibleAlgorithms.every((algo) => schedules[algo].byJob.get(job.id).finished <= t);
+    el.timeLabel.textContent = allFinished ? text('完成时刻', 'Finish time') : text('剩余运行时间', 'Remaining runtime');
     const description = [timeText];
     nextEvent = Infinity;
     for (const algo of visibleAlgorithms) {
       const schedule = schedules[algo];
       const active = schedule.segments[firstEndingAfter(schedule.segments, t)];
-      const status = jobStatus(job, schedule.byJob.get(job.id), t, active);
+      const record = schedule.byJob.get(job.id);
+      const status = jobStatus(job, record, t, active);
       if (active) nextEvent = Math.min(nextEvent, active.end);
       let cpuStatus = cpuIdle;
       if (active?.id) cpuStatus = text('CPU 正在运行 ', 'CPU running ') + active.id;
       if (t >= schedule.end) cpuStatus = text('全部作业已完成', 'All jobs completed');
-      cards[algo].cpu.textContent = cpuStatus;
-      cards[algo].job.textContent = job.id + ' · ' + names[status.category]
-        + text(' · 到达 ', ' · Arrival ') + number(job.arrival)
-        + text(' · 已等待 ', ' · Waited ') + number(status.waiting)
-        + text(' · 剩余运行 ', ' · Remaining runtime ') + number(status.remaining);
+      const column = columns[algo];
+      column.cpu.textContent = active?.id || cpuStatus;
+      column.state.textContent = status.category === 'waiting' ? text('等待 CPU', 'Waiting for CPU') : names[status.category];
+      column.wait.textContent = number(status.waiting);
+      column.time.textContent = number(allFinished ? record.finished : status.remaining);
       description.push(algo.toUpperCase() + ' · ' + cpuStatus + ' · ' + job.id + ' · ' + names[status.category]);
     }
     el.next.disabled = !Number.isFinite(nextEvent);
