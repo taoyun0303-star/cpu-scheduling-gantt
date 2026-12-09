@@ -56,9 +56,19 @@
     .text-destructive { color: #8c2523; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .schedule-scrub { border-top: 1px solid #dfe7ef; padding-top: 11px; }
-    .schedule-readout { padding: 1px 0; border-left: 3px solid #255d81; padding-left: 10px; }
-    #sp-cpu { font-weight: 650; }
-    #sp-detail { color: #304e5f; }
+    #sp-now { margin: 0 0 7px; font-weight: 650; }
+    .readout-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 8px 12px; }
+    .algorithm-card { min-width: 0; padding: 9px 13px; border: 1px solid #cbdde7; border-inline-start: 3px solid #6494af; border-radius: 6px; background: #f1f7fa; }
+    #sp-card-rr { background: #f2f8f5; border-color: #cddfd8; border-inline-start-color: #679b87; }
+    .algorithm-card h2 { margin: 0; color: #21475b; font: bold 1rem/1.25 var(--chart-font); }
+    #sp-card-rr h2 { color: #305a4a; }
+    #sp-rr-quantum { margin-inline-start: 8px; font: normal .82rem/1.4 system-ui, sans-serif; }
+    .algorithm-card p { margin: 3px 0 0; }
+    .cpu-line { font-weight: 650; }
+    .job-line { font-size: .86rem; color: #304e5f; }
+    .algorithm-heading { font-size: 14px; font-weight: bold; fill: #172832; }
+    .lane-label { fill: #304e5f; }
+    [hidden] { display: none !important; }
     #ai3163-schedule-playback #sp-chart { font-family: var(--chart-font); }
     #ai3163-schedule-playback .schedule-key { gap: 5px 15px; }
     .cursor-interaction { cursor: crosshair; }
@@ -124,7 +134,7 @@
   <main aria-label="CPU job scheduling demonstration">
     <div id="ai3163-schedule-playback">
   <h1>CPU Scheduling Replay</h1>
-  <p class="schedule-context">Replay FCFS and Round Robin to see when each job runs or waits.</p>
+  <p class="schedule-context">Move the time slider to compare FCFS and Round Robin at the same instant.</p>
   <details class="workload-picker" id="sp-picker">
     <summary class="workload-summary" id="sp-picker-summary">
       <span>Select jobs to schedule</span><small id="sp-workload"></small>
@@ -160,8 +170,9 @@
     </div>
   </details>
   <div class="viz-controls schedule-settings">
-    <label class="form-label" for="sp-algorithm">Algorithm
+    <label class="form-label" for="sp-algorithm">View
       <select class="form-select" id="sp-algorithm">
+        <option value="compare" selected>Compare FCFS and RR</option>
         <option value="rr">RR · Round Robin</option>
         <option value="fcfs">FCFS · First Come, First Served</option>
       </select>
@@ -198,8 +209,9 @@
     </label>
     <div class="viz-row">
       <button class="btn btn-primary" id="sp-play" type="button" aria-pressed="false">Play</button>
-      <button class="btn" id="sp-next" type="button">Next transition</button>
+      <button class="btn" id="sp-next" type="button">Next scheduling event</button>
       <button class="btn" id="sp-jump" type="button">Jump to first run</button>
+      <button class="btn" id="sp-jump-rr" type="button" hidden>First run in RR</button>
     </div>
   </div>
   <div id="sp-error" class="text-small text-destructive" role="alert" hidden></div>
@@ -207,9 +219,20 @@
     <span class="viz-row text-small"><span>Full timeline</span><span id="sp-domain" class="text-muted tabular-nums"></span></span>
     <input class="form-range" id="sp-scrub" type="range" min="0" step="1" value="25">
   </label>
-  <div class="schedule-readout" id="sp-readout" aria-live="polite" aria-atomic="true">
-    <div id="sp-cpu" class="tabular-nums"></div>
-    <div id="sp-detail" class="text-small tabular-nums"></div>
+  <div id="sp-readout" class="tabular-nums" aria-live="polite" aria-atomic="true">
+    <p id="sp-now"></p>
+    <div class="readout-grid">
+      <section class="algorithm-card" id="sp-card-fcfs" aria-label="FCFS">
+        <h2>FCFS</h2>
+        <p class="cpu-line"></p>
+        <p class="job-line"></p>
+      </section>
+      <section class="algorithm-card" id="sp-card-rr" aria-label="RR">
+        <h2>RR<span id="sp-rr-quantum"></span></h2>
+        <p class="cpu-line"></p>
+        <p class="job-line"></p>
+      </section>
+    </div>
   </div>
   <svg id="sp-chart" class="cursor-interaction" role="img" aria-label="Timeline of CPU activity and the tracked job. Click to jump to a time."></svg>
   <div class="viz-row text-small schedule-key" aria-label="Job status legend">
@@ -239,8 +262,7 @@
 }
 #ai3163-schedule-playback .schedule-scrub { display: grid; min-width: 0; }
 #ai3163-schedule-playback .schedule-scrub > span { justify-content: space-between; }
-#ai3163-schedule-playback .schedule-readout { display: grid; gap: calc(var(--sp-gap) * 0.25); }
-#ai3163-schedule-playback #sp-chart { display:block; width: 100%; height: 152px; color: var(--foreground); }
+#ai3163-schedule-playback #sp-chart { display:block; width: 100%; color: var(--foreground); }
 #ai3163-schedule-playback .schedule-key span { display: inline-flex; gap: 0.4em; align-items: center; }
 #ai3163-schedule-playback .schedule-key i { display: inline-block; width: 0.8em; height: 0.68em; border-radius: 0.12em; }
 #ai3163-schedule-playback .key-future, #ai3163-schedule-playback .lane-future { background: var(--sp-future); fill: var(--sp-future); }
@@ -252,460 +274,10 @@
 #ai3163-schedule-playback .axis-line { stroke: var(--border); stroke-width: 1; }
 #ai3163-schedule-playback .cursor-line { stroke: currentColor; stroke-width: 1.4; stroke-dasharray: 3 3; }
 #ai3163-schedule-playback .axis-text { fill: var(--muted-foreground); }
-#ai3163-schedule-playback .mark-text { fill: #000; pointer-events: none; }
+#ai3163-schedule-playback .mark-text { font-size: 12px; fill: #000; pointer-events: none; }
 </style>
 
-<script>
-(() => {
-  const root = document.getElementById('ai3163-schedule-playback');
-  const get = (id) => root.querySelector('#sp-' + id);
-  const el = {
-    algo: get('algorithm'), q: get('quantum'), job: get('job'), options: get('job-list'),
-    jobToggle: get('job-toggle'), jobPopup: get('job-popup'), jobCount: get('job-count'),
-    span: get('span'), time: get('time'), scrub: get('scrub'), domain: get('domain'),
-    play: get('play'), next: get('next'), jump: get('jump'), error: get('error'),
-    cpu: get('cpu'), detail: get('detail'), readout: get('readout'), chart: get('chart'),
-    picker: get('picker'), summary: get('picker-summary'), workload: get('workload'),
-    filter: get('filter'), sort: get('sort'), all: get('pick-all'), none: get('pick-none'),
-    apply: get('pick-apply'), count: get('pick-count'), rows: get('pick-rows'), scroll: get('pick-scroll'),
-  };
-  const jobs = JSON.parse(get('jobs-data').textContent)
-    .map(([id, arrival, duration], index) => ({id, arrival, duration, index}));
-  const arrivalJobs = [...jobs].sort((a, b) => a.arrival - b.arrival || a.index - b.index);
-  const jobById = new Map(jobs.map((job) => [job.id, job]));
-  const listSorts = {
-    'arrival-asc': (a, b) => a.arrival - b.arrival || a.index - b.index,
-    'arrival-desc': (a, b) => b.arrival - a.arrival || a.index - b.index,
-    'duration-asc': (a, b) => a.duration - b.duration || a.index - b.index,
-    'duration-desc': (a, b) => b.duration - a.duration || a.index - b.index,
-  };
-  const jobColors = {
-    J004:'#BCD9EC', J001:'#BFE2D6', J002:'#F5DBAA', J003:'#DCD3EE',
-    J007:'#F0BFB7', J005:'#D6E5C1', J006:'#BDE5E9', J008:'#EAD4C2',
-    J010:'#EACBE2', J009:'#CDD5ED', J011:'#EFE5AB', J012:'#CCE6D8',
-    J016:'#C9C5EC', J015:'#BEDDEF', J013:'#EBD8AC', J014:'#DECCE6',
-  };
-  const palette = Object.values(jobColors);
-  const jobColor = (id) => jobColors[id] ?? palette[(Number(id.slice(1)) - 1) % palette.length];
-  const storageKey = 'cpu-scheduling-gantt-en';
-  const allowedSpans = new Set([30,60,240,1200]);
-  const defaults = {algo:'rr', q:10, t:25, job:'J007', span:60, included:null};
-  const state = {...defaults};
-  const names = {future:'Not yet arrived', waiting:'Waiting', running:'Running', done:'Completed'};
-  const fmt = new Intl.NumberFormat('en', {maximumFractionDigits:6, useGrouping:false});
-  const number = (v) => fmt.format(v);
-  const chartText = document.createElement('canvas').getContext('2d');
-  chartText.font = '11px '+getComputedStyle(el.chart).fontFamily;
-  let scheduledJobs = arrivalJobs;
-  let trackableIds = [], matchingIds = [], activeOption = -1;
-  const draft = new Set();
-  let pickerRendered = false;
-
-  function updateWorkload() {
-    const included = state.included && new Set(state.included);
-    scheduledJobs = included ? arrivalJobs.filter((job) => included.has(job.id)) : arrivalJobs;
-    if (included && !included.has(state.job)) state.job = scheduledJobs[0].id;
-    draft.clear();
-    for (const {id} of scheduledJobs) draft.add(id);
-    el.workload.textContent = included
-      ? 'Custom replay · '+scheduledJobs.length+' of '+jobs.length+' jobs'
-      : 'All '+jobs.length+' jobs';
-    trackableIds = scheduledJobs.map((job) => job.id).sort();
-  }
-
-  function updatePickerActions() {
-    const changed = draft.size !== scheduledJobs.length || scheduledJobs.some((job) => !draft.has(job.id));
-    el.count.textContent = draft.size ? draft.size+' of '+jobs.length+' selected' : '0 of '+jobs.length+' selected. Select at least one job.';
-    el.all.disabled = draft.size === jobs.length;
-    el.none.disabled = draft.size === 0;
-    el.apply.disabled = draft.size === 0 || !changed;
-  }
-
-  function renderPicker(resetScroll = false) {
-    const filter = el.filter.value.trim().toUpperCase();
-    const matches = jobs.filter((job) => job.id.includes(filter));
-    const compare = listSorts[el.sort.value];
-    if (compare) matches.sort(compare);
-    el.rows.innerHTML = matches.map(({id, arrival, duration}) =>
-      '<tr><td><input id="pick-'+id+'" type="checkbox" value="'+id+'" aria-label="Include '+id+'"'
-        +(draft.has(id) ? ' checked' : '')+'></td><th scope="row"><label for="pick-'+id+'">'+id
-        +'</label></th><td>'+arrival+'</td><td>'+duration+'</td></tr>'
-    ).join('') || '<tr><td class="workload-empty" colspan="4">No matching jobs</td></tr>';
-    if (resetScroll) el.scroll.scrollTop = 0;
-    updatePickerActions();
-  }
-
-  function simulate(jobs, algo, quantum) {
-    const segments = [];
-    const byJob = new Map(jobs.map((job) => [job.id, {segments:[], finished:0}]));
-    const queue = [];
-    let pending = 0, head = 0, time = 0;
-    function admit() {
-      while (pending < jobs.length && jobs[pending].arrival <= time) {
-        const job = jobs[pending++];
-        queue.push({job, remaining:job.duration});
-      }
-    }
-    function record(id, stop) {
-      const segment = {id, start:time, end:stop};
-      segments.push(segment);
-      time = stop;
-      if (id !== null) byJob.get(id).segments.push(segment);
-    }
-    while (pending < jobs.length || head < queue.length) {
-      admit();
-      if (head === queue.length) {
-        record(null, jobs[pending].arrival);
-        admit();
-      }
-      const entry = queue[head++];
-      const used = algo === 'fcfs' ? entry.remaining : Math.min(entry.remaining, quantum);
-      record(entry.job.id, time + used);
-      entry.remaining -= used;
-      admit();
-      if (entry.remaining > 0) queue.push(entry);
-      else byJob.get(entry.job.id).finished = time;
-      if (head > 4096 && head * 2 > queue.length) {
-        queue.splice(0, head);
-        head = 0;
-      }
-    }
-    return {segments, byJob, end:time};
-  }
-
-  function firstEndingAfter(segments, t) {
-    let low=0, high=segments.length;
-    while (low < high) {
-      const middle=(low+high) >>> 1;
-      if (segments[middle].end <= t) low=middle+1;
-      else high=middle;
-    }
-    return low;
-  }
-
-  function jobStatus(job, record, t, active) {
-    const run = record.segments.reduce((sum, part) =>
-      sum + Math.max(0, Math.min(part.end, t) - part.start), 0);
-    const waiting = Math.max(0, Math.min(t, record.finished) - job.arrival - run);
-    let category;
-    if (t < job.arrival) category='future';
-    else if (t >= record.finished) category='done';
-    else category=active?.id === job.id ? 'running' : 'waiting';
-    return {category, waiting, remaining:job.duration-run};
-  }
-
-  function jobLane(job, record, end) {
-    const intervals = [{start:0,end:job.arrival,category:'future'}];
-    let previous = job.arrival;
-    for (const burst of record.segments) {
-      if (burst.start > previous) intervals.push({start:previous,end:burst.start,category:'waiting'});
-      intervals.push({...burst,category:'running'});
-      previous = burst.end;
-    }
-    intervals.push({start:record.finished,end,category:'done'});
-    return intervals;
-  }
-
-  let schedule, selectedLane, raf=0, lastFrame=0, view;
-  let transientTime=0;
-  function syncForm() {
-    el.algo.value=state.algo; el.q.value=state.q; el.job.value=state.job; el.span.value=state.span;
-    el.q.disabled=state.algo==='fcfs';
-  }
-  function configure() {
-    schedule=simulate(scheduledJobs,state.algo,state.q);
-    selectedLane=jobLane(jobById.get(state.job),schedule.byJob.get(state.job),schedule.end);
-    el.scrub.max=schedule.end; el.time.max=schedule.end;
-    el.domain.textContent='0 – '+number(schedule.end);
-    state.t=Math.max(0,Math.min(state.t,schedule.end));
-    draw();
-  }
-  function changing(saved) {
-    if (!saved || typeof saved !== 'object') return;
-    if (saved.algo==='fcfs'||saved.algo==='rr') state.algo=saved.algo;
-    if (Number.isInteger(saved.q)&&saved.q>0) state.q=saved.q;
-    if (typeof saved.t==='number'&&Number.isFinite(saved.t)) state.t=saved.t;
-    if (jobById.has(saved.job)) state.job=saved.job;
-    if (allowedSpans.has(saved.span)) state.span=saved.span;
-    if (Array.isArray(saved.included)) {
-      const included = [...new Set(saved.included.filter((id) => jobById.has(id)))];
-      if (included.length && included.length < jobs.length) state.included = included;
-    }
-  }
-  function remember() {
-    try {
-      sessionStorage.setItem(storageKey, JSON.stringify(state));
-    } catch {
-      // The controls still work when storage is disabled.
-    }
-  }
-
-  function setTime(t, storeValue=true) {
-    if (!Number.isFinite(t)) return;
-    state.t=Math.max(0,Math.min(t,schedule.end));
-    draw();
-    if (storeValue) remember();
-  }
-
-  function draw() {
-    const t=state.t;
-    el.time.value=String(t);
-    el.scrub.value=String(Math.round(t));
-    const timeText = 'Time '+t;
-    el.scrub.setAttribute('aria-valuetext',timeText);
-    const currentIndex=firstEndingAfter(schedule.segments,t);
-    const active=schedule.segments[currentIndex];
-    const job=jobById.get(state.job), record=schedule.byJob.get(state.job);
-    const status=jobStatus(job,record,t,active);
-    el.next.disabled=!active;
-    const cpuStatus = active?.id ? 'CPU running '+active.id : t===schedule.end ? 'All jobs completed' : 'CPU idle';
-    el.cpu.textContent=timeText+' · '+cpuStatus;
-    el.detail.textContent=state.job+' · '+names[status.category]+' · Arrival '+number(job.arrival)
-      +' · Waited '+number(status.waiting)+' · Remaining runtime '+number(status.remaining);
-    const width=Math.floor(el.chart.clientWidth);
-    if (width<180) return;
-    const left=width<450?48:74;
-    const right=width-16, span=Math.min(state.span,schedule.end);
-    const start=Math.max(0,Math.min(t-span/2,schedule.end-span));
-    const end=start+span;
-    const x = (value)=>left+(value-start)*(right-left)/(end-start);
-    view={start,end,left,right,width};
-    el.chart.setAttribute('viewBox','0 0 '+width+' 152');
-    const parts=[];
-    const mark=(xx, yy, txt, css, align='start') =>
-      parts.push('<text class="'+css+'" x="'+xx+'" y="'+yy+'" text-anchor="'+align+'" font-size="11px">'+txt+'</text>');
-    const line=(x1,y1,x2,y2,css) =>
-      parts.push('<line class="'+css+'" x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'"/>');
-    const increment=span/(width<480?4:6);
-    const magnitude=10**Math.floor(Math.log10(increment));
-    const step=Math.max(1,([1,2,3,5,10].find((n)=>n*magnitude>=increment)||10)*magnitude);
-    for (let tick=Math.ceil(start/step)*step; tick<=end; tick+=step) {
-      const xx=x(tick);
-      line(xx,16,xx,114,'axis-line');
-      mark(xx,132,number(tick),'axis-text','middle');
-    }
-    function drawLane(items,y,selected) {
-      const from=firstEndingAfter(items,start);
-      for (let i=from; i<items.length && items[i].start<end; i++) {
-        const segment=items[i];
-        const clipStart=Math.max(segment.start,start);
-        const clipEnd=Math.min(segment.end,end);
-        const px=x(clipStart), segmentWidth=x(clipEnd)-px;
-        if (segmentWidth<=0) continue;
-        const isJobSlice = !selected && Boolean(segment.id);
-        const cssClass = isJobSlice
-          ? (segment.id === state.job ? 'job-slice selected-job' : 'job-slice')
-          : 'lane-' + (selected ? segment.category : 'future');
-        const fill = isJobSlice ? ' fill="' + jobColor(segment.id) + '"' : '';
-        const text=selected?names[segment.category]:segment.id||'CPU idle';
-        const tooltip=text+' ['+number(segment.start)+', '+number(segment.end)+')';
-        parts.push('<rect class="'+cssClass+'"'+fill+' x="'+(px+0.45)+'" y="'+y
-          +'" width="'+Math.max(0.1,segmentWidth-0.9)+'" height="29" rx="2"><title>'+tooltip+'</title></rect>');
-        if (segmentWidth>=Math.max(33,chartText.measureText(text).width+10)) mark(px+segmentWidth/2,y+19,text,'mark-text','middle');
-      }
-    }
-    drawLane(schedule.segments,23,false);
-    drawLane(selectedLane,69,true);
-    mark(2,42,'CPU','mark-text');
-    mark(2,88,state.job,'mark-text');
-    line(left,114,right,114,'axis-line');
-    line(x(t),12,x(t),114,'cursor-line');
-    mark(right,149,'Simulation time units','axis-text','end');
-    el.chart.innerHTML=parts.join('');
-    el.chart.setAttribute('aria-label',timeText+'. '+cpuStatus+'. '+state.job+' · '+names[status.category]+'.');
-  }
-
-  function pause() {
-    if (raf) cancelAnimationFrame(raf);
-    raf=0; lastFrame=0;
-    el.play.textContent='Play';
-    el.play.setAttribute('aria-pressed','false');
-    el.readout.setAttribute('aria-live','polite');
-  }
-  function playback(stamp) {
-    if (!lastFrame) lastFrame=stamp;
-    transientTime+=Math.min(45,stamp-lastFrame)*Math.max(12,state.span/3)/1000;
-    lastFrame=stamp;
-    const next=Math.min(schedule.end,Math.floor(transientTime));
-    if (next!==state.t) setTime(next,false);
-    if (next>=schedule.end) { pause(); remember(); return; }
-    raf=requestAnimationFrame(playback);
-  }
-  function problem(message='', field=null) {
-    el.error.hidden=!message;
-    el.error.textContent=message;
-    for (const item of [el.q,el.job,el.time]) item.setAttribute('aria-invalid',item===field?'true':'false');
-  }
-  el.picker.addEventListener('toggle',()=>{
-    if (el.picker.open && !pickerRendered) {
-      renderPicker(true);
-      pickerRendered = true;
-    }
-  });
-  el.filter.addEventListener('input',()=>renderPicker(true));
-  el.sort.addEventListener('change',()=>renderPicker(true));
-  el.rows.addEventListener('change',(event)=>{
-    const checkbox = event.target;
-    if (!checkbox.matches('input[type="checkbox"]')) return;
-    if (checkbox.checked) draft.add(checkbox.value);
-    else draft.delete(checkbox.value);
-    updatePickerActions();
-  });
-  el.all.addEventListener('click',()=>{
-    for (const {id} of jobs) draft.add(id);
-    renderPicker();
-  });
-  el.none.addEventListener('click',()=>{
-    draft.clear();
-    renderPicker();
-  });
-  el.apply.addEventListener('click',()=>{
-    pause(); problem();
-    state.included = draft.size === jobs.length ? null : [...draft];
-    updateWorkload();
-    state.t = state.included ? scheduledJobs[0].arrival : 0;
-    syncForm(); configure(); remember();
-    renderPicker();
-    el.picker.open = false;
-    el.summary.focus();
-  });
-  el.algo.addEventListener('change',()=>{
-    pause(); problem(); state.algo=el.algo.value; syncForm(); configure(); remember();
-  });
-  el.q.addEventListener('change',()=>{
-    pause();
-    const q=Number(el.q.value);
-    if (!Number.isInteger(q)||q<1) { problem('Enter a positive integer for the RR quantum.',el.q); return; }
-    problem(); state.q=q; configure(); remember();
-  });
-  function trackJob(id) {
-    pause();
-    if (!jobById.has(id)) { problem('Enter a valid job ID, such as J007.',el.job); return; }
-    if (!schedule.byJob.has(id)) { problem(id+' is excluded from this replay. Choose a job included in the workload.',el.job); return; }
-    problem(); state.job=id; el.job.value=id;
-    selectedLane=jobLane(jobById.get(id),schedule.byJob.get(id),schedule.end); draw(); remember();
-  }
-
-  function setTrackerExpanded(expanded) {
-    el.jobPopup.hidden = !expanded;
-    el.job.setAttribute('aria-expanded', String(expanded));
-    el.jobToggle.setAttribute('aria-expanded', String(expanded));
-    el.job.removeAttribute('aria-activedescendant');
-    activeOption = -1;
-  }
-
-  function showTrackableIds(query = '') {
-    const search = query.trim().toUpperCase();
-    matchingIds = trackableIds.filter((id) => id.includes(search));
-    el.options.innerHTML = matchingIds.map((id) =>
-      '<li id="track-'+id+'" role="option" data-job="'+id+'" aria-selected="'+(id===state.job)+'">'+id+'</li>'
-    ).join('');
-    el.jobCount.textContent = matchingIds.length
-      ? matchingIds.length+' '+(search ? 'matching' : 'trackable')+' '+(matchingIds.length===1 ? 'job' : 'jobs')
-      : 'No matching jobs';
-    setTrackerExpanded(true);
-    el.options.scrollTop = 0;
-  }
-
-  function chooseTrackedJob(id) {
-    trackJob(id);
-    setTrackerExpanded(false);
-  }
-
-  el.job.addEventListener('focus',()=>{
-    showTrackableIds();
-    el.job.select();
-  });
-  el.job.addEventListener('click',()=>{
-    if (el.jobPopup.hidden) showTrackableIds();
-  });
-  el.job.addEventListener('input',()=>showTrackableIds(el.job.value));
-  el.job.addEventListener('change',()=>{
-    const id = el.job.value.trim().toUpperCase();
-    if (id !== state.job) trackJob(id);
-    else el.job.value = state.job;
-  });
-  el.job.addEventListener('blur',()=>setTrackerExpanded(false));
-  el.jobToggle.addEventListener('mousedown',(event)=>event.preventDefault());
-  el.jobToggle.addEventListener('click',()=>{
-    if (!el.jobPopup.hidden) { setTrackerExpanded(false); return; }
-    if (document.activeElement !== el.job) el.job.focus({preventScroll:true});
-    else showTrackableIds();
-    el.job.select();
-  });
-  el.options.addEventListener('mousedown',(event)=>event.preventDefault());
-  el.options.addEventListener('click',(event)=>{
-    const option = event.target.closest('[data-job]');
-    if (option) chooseTrackedJob(option.dataset.job);
-  });
-  el.job.addEventListener('keydown',(event)=>{
-    if (event.isComposing) return;
-    if (event.key==='ArrowDown'||event.key==='ArrowUp') {
-      event.preventDefault();
-      if (el.jobPopup.hidden) showTrackableIds();
-      if (!matchingIds.length) return;
-      const direction = event.key==='ArrowDown' ? 1 : -1;
-      el.options.children[activeOption]?.classList.remove('tracker-option-active');
-      const next = activeOption<0 && direction<0 ? matchingIds.length-1 : activeOption+direction;
-      activeOption = Math.max(0,Math.min(next,matchingIds.length-1));
-      const option = el.options.children[activeOption];
-      option.classList.add('tracker-option-active');
-      el.job.setAttribute('aria-activedescendant',option.id);
-      option.scrollIntoView({block:'nearest'});
-    } else if (event.key==='Enter'&&!el.jobPopup.hidden) {
-      event.preventDefault();
-      const id = matchingIds[activeOption] || (matchingIds.length===1
-        ? matchingIds[0] : el.job.value.trim().toUpperCase());
-      chooseTrackedJob(id);
-    } else if (event.key==='Escape'&&!el.jobPopup.hidden) {
-      event.preventDefault();
-      el.job.value = state.job;
-      setTrackerExpanded(false);
-    }
-  });
-  el.span.addEventListener('change',()=>{ state.span=Number(el.span.value); draw(); remember(); });
-  el.time.addEventListener('change',()=>{
-    pause();
-    const time=el.time.valueAsNumber;
-    if (!Number.isFinite(time)||time<0||time>schedule.end) {
-      problem('Enter a time from 0 to '+number(schedule.end)+'.',el.time); return;
-    }
-    problem(); setTime(time);
-  });
-  el.scrub.addEventListener('input',()=>{ pause(); problem(); setTime(Number(el.scrub.value),false); });
-  el.scrub.addEventListener('change',remember);
-  el.next.addEventListener('click',()=>{
-    const active=schedule.segments[firstEndingAfter(schedule.segments,state.t)];
-    if (active) { pause(); problem(); setTime(active.end); }
-  });
-  el.jump.addEventListener('click',()=>{
-    pause(); problem(); setTime(schedule.byJob.get(state.job).segments[0].start);
-  });
-  el.play.addEventListener('click',()=>{
-    if (raf) { pause(); remember(); return; }
-    if (state.t===schedule.end) setTime(0,false);
-    transientTime=state.t;
-    el.play.textContent='Pause'; el.play.setAttribute('aria-pressed','true');
-    el.readout.setAttribute('aria-live','off');
-    raf=requestAnimationFrame(playback);
-  });
-  el.chart.addEventListener('click',(event)=>{
-    const bounds=el.chart.getBoundingClientRect();
-    if (!view) return;
-    const x=(event.clientX-bounds.left)*view.width/bounds.width;
-    if (x<view.left||x>view.right) return;
-    pause(); problem();
-    setTime(Math.round((view.start+(x-view.left)/(view.right-view.left)*(view.end-view.start))*10)/10);
-  });
-  try {
-    changing(JSON.parse(sessionStorage.getItem(storageKey)));
-  } catch {
-    // Use the defaults when there is no readable session.
-  }
-  updateWorkload(); syncForm(); configure();
-  new ResizeObserver(draw).observe(el.chart);
-})();
-</script>
+<script src="../replay.js"></script>
   </main>
 </body>
 </html>
