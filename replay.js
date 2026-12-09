@@ -3,6 +3,43 @@
   const get = (id) => root.querySelector('#sp-' + id);
   const english = document.documentElement.lang === 'en';
   const text = (zh, en) => english ? en : zh;
+  root.querySelector('.schedule-transport').insertAdjacentHTML('beforebegin', `
+    <section class="schedule-results" aria-labelledby="sp-results-title">
+      <div class="results-heading">
+        <h2 id="sp-results-title">${text('全程调度结果', 'Full-run results')}</h2>
+        <label class="results-scope">${text('统计范围', 'Results for')}
+          <select class="form-select" id="sp-results-scope">
+            <option value="all" id="sp-scope-all"></option>
+            <option value="selected">${text('自选作业', 'Selected jobs')}</option>
+            <option value="job" id="sp-scope-job"></option>
+          </select>
+        </label>
+      </div>
+      <details class="results-picker" id="sp-results-picker" hidden>
+        <summary>${text('选择统计作业', 'Choose jobs to include in the average')} <small id="sp-results-count"></small></summary>
+        <p class="text-small text-muted">${text('勾选一个或多个作业，按它们在当前调度中的结果计算平均值。', 'Select one or more jobs to average their results within this schedule.')}</p>
+        <div class="viz-row results-tools">
+          <label class="form-label">${text('按作业编号筛选', 'Filter by job ID')}
+            <input type="search" class="form-control" id="sp-results-filter" placeholder="J007" autocomplete="off">
+          </label>
+          <button class="btn" id="sp-results-all" type="button">${text('全选', 'Select all')}</button>
+          <button class="btn" id="sp-results-none" type="button">${text('清空', 'Clear')}</button>
+        </div>
+        <div class="results-choices" id="sp-results-choices" role="group" aria-label="${text('用于统计的作业', 'Jobs to average')}"></div>
+      </details>
+      <table class="readout-table results-table tabular-nums" aria-labelledby="sp-results-title">
+        <thead><tr>
+          <th scope="col" class="results-units">${text('指标（时间单位）', 'Metric (time units)')}</th>
+          <th scope="col" id="sp-final-fcfs">FCFS</th>
+          <th scope="col" id="sp-final-rr">RR <small id="sp-final-quantum"></small></th>
+        </tr></thead>
+        <tbody>
+          <tr id="sp-final-wait"><th scope="row" id="sp-final-wait-label"></th></tr>
+          <tr id="sp-final-turn"><th scope="row" id="sp-final-turn-label"></th></tr>
+        </tbody>
+      </table>
+      <button type="button" class="btn results-restore" id="sp-results-restore" hidden></button>
+    </section>`);
   get('readout').innerHTML = `
     <table class="readout-table" aria-label="${text('当前时刻的调度结果', 'Schedule at the current time')}">
       <thead><tr>
@@ -13,7 +50,7 @@
       <tbody>
         <tr id="sp-row-cpu"><th scope="row">${text('CPU 上的作业', 'Job on CPU')}</th></tr>
         <tr id="sp-row-state"><th scope="row"><span id="sp-job-label"></span> <small id="sp-arrival"></small></th></tr>
-        <tr id="sp-row-wait"><th scope="row">${text('等待时间', 'Waiting time')}</th></tr>
+        <tr id="sp-row-wait"><th scope="row">${text('已累计等待时间', 'Waited so far')}</th></tr>
         <tr id="sp-row-time"><th scope="row" id="sp-time-label"></th></tr>
       </tbody>
     </table>`;
@@ -27,6 +64,11 @@
     picker: get('picker'), summary: get('picker-summary'), workload: get('workload'),
     filter: get('filter'), sort: get('sort'), all: get('pick-all'), none: get('pick-none'),
     apply: get('pick-apply'), count: get('pick-count'), rows: get('pick-rows'), scroll: get('pick-scroll'),
+    resultScope: get('results-scope'), scopeAll: get('scope-all'), scopeJob: get('scope-job'),
+    resultPicker: get('results-picker'), resultCount: get('results-count'), resultFilter: get('results-filter'),
+    resultChoices: get('results-choices'), resultAll: get('results-all'), resultNone: get('results-none'),
+    resultRestore: get('results-restore'),
+    finalQuantum: get('final-quantum'), waitLabel: get('final-wait-label'), turnLabel: get('final-turn-label'),
   };
   const jobs = JSON.parse(get('jobs-data').textContent)
     .map(([id, arrival, duration], index) => ({id, arrival, duration, index}));
@@ -48,14 +90,19 @@
   const jobColor = (id) => jobColors[id] ?? palette[(Number(id.slice(1)) - 1) % palette.length];
   const storageKey = text('cpu-scheduling-gantt', 'cpu-scheduling-gantt-en');
   const allowedSpans = new Set([30,60,240,1200]);
-  const state = {mode:'compare', q:10, t:25, job:'J007', span:60, included:null};
+  const state = {
+    mode:'compare', q:10, t:25, job:'J007', span:60, included:null, resultScope:'all', resultIds:[]
+  };
+  el.resultRestore.textContent = text('用全部 ' + jobs.length + ' 个作业重新运行', 'Rerun all ' + jobs.length + ' jobs');
   const algorithms = ['fcfs', 'rr'];
   const columns = {};
   for (const algo of algorithms) {
-    const column = {heading: get('heading-' + algo)};
+    const column = {heading: get('heading-' + algo), finalHeading: get('final-' + algo)};
     for (const metric of ['cpu', 'state', 'wait', 'time']) {
       column[metric] = get('row-' + metric).insertCell();
     }
+    column.finalWait = get('final-wait').insertCell();
+    column.finalTurn = get('final-turn').insertCell();
     columns[algo] = column;
   }
   const names = {
@@ -66,6 +113,11 @@
   const genericJumpLabel = el.jump.textContent;
   const fmt = new Intl.NumberFormat(document.documentElement.lang, {maximumFractionDigits:6, useGrouping:false});
   const number = (v) => fmt.format(v);
+  const averageFormat = new Intl.NumberFormat(document.documentElement.lang, {
+    useGrouping:false, minimumFractionDigits:4, maximumFractionDigits:4, roundingMode:'halfEven'
+  });
+  // Match the notebook's four-place rounding, including exact binary halfway values.
+  const average = (sum, count) => averageFormat.format((sum / count).toFixed(20));
   const chartText = document.createElement('canvas').getContext('2d');
   chartText.font = '12px '+getComputedStyle(el.chart).fontFamily;
   let scheduledJobs = arrivalJobs;
@@ -85,6 +137,69 @@
     trackableIds = scheduledJobs.map((job) => job.id).sort();
     schedules.fcfs = simulate(scheduledJobs, 'fcfs');
     schedules.rr = simulate(scheduledJobs, 'rr', state.q);
+    state.resultIds = state.resultIds.filter((id) => schedules.fcfs.byJob.has(id));
+    el.resultFilter.value = '';
+    if (el.resultPicker.open) renderResultChoices();
+  }
+
+  function renderResultChoices() {
+    const query = el.resultFilter.value.trim().toUpperCase();
+    const selected = new Set(state.resultIds);
+    const list = document.createDocumentFragment();
+    for (const id of trackableIds) {
+      if (!id.includes(query)) continue;
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = id;
+      checkbox.checked = selected.has(id);
+      label.append(checkbox, id);
+      list.append(label);
+    }
+    if (!list.childElementCount) list.append(text('没有匹配的作业', 'No matching jobs'));
+    el.resultChoices.replaceChildren(list);
+    el.resultChoices.scrollTop = 0;
+  }
+
+  function showFinalResults() {
+    const single = state.resultScope === 'job';
+    const custom = state.resultScope === 'selected';
+    let sample = scheduledJobs;
+    if (single) sample = [jobById.get(state.job)];
+    if (custom) sample = state.resultIds.map((id) => jobById.get(id));
+    const count = sample.length;
+    el.resultScope.value = state.resultScope;
+    el.scopeAll.textContent = state.included
+      ? text('本次参与的 ' + scheduledJobs.length + ' 个作业', 'All scheduled jobs (' + scheduledJobs.length + ')')
+      : text('全部 ' + jobs.length + ' 个作业', 'All ' + jobs.length + ' jobs');
+    el.scopeJob.textContent = text('追踪作业 ' + state.job, 'Tracked job ' + state.job);
+    el.resultPicker.hidden = !custom;
+    el.resultRestore.hidden = !state.included;
+    if (custom) {
+      const ids = count > 0 && count <= 4 ? ' · ' + state.resultIds.join(', ') : '';
+      el.resultCount.textContent = text('已选 ' + count + ' / ' + scheduledJobs.length,
+        count + ' of ' + scheduledJobs.length + ' selected') + ids;
+      el.resultAll.disabled = count === scheduledJobs.length;
+      el.resultNone.disabled = count === 0;
+    }
+    el.waitLabel.textContent = single ? text('总等待时间', 'Total waiting time') : text('平均等待时间', 'Average waiting time');
+    el.turnLabel.textContent = single ? text('周转时间', 'Turnaround time') : text('平均周转时间', 'Average turnaround time');
+    el.finalQuantum.textContent = el.quantumLabel.textContent;
+    for (const algo of visibleAlgorithms) {
+      const column = columns[algo];
+      if (!count) {
+        column.finalWait.textContent = column.finalTurn.textContent = '—';
+        continue;
+      }
+      let totalWaiting = 0, totalTurnaround = 0;
+      for (const job of sample) {
+        const turnaround = schedules[algo].byJob.get(job.id).finished - job.arrival;
+        totalTurnaround += turnaround;
+        totalWaiting += turnaround - job.duration;
+      }
+      column.finalWait.textContent = single ? number(totalWaiting) : average(totalWaiting, count);
+      column.finalTurn.textContent = single ? number(totalTurnaround) : average(totalTurnaround, count);
+    }
   }
 
   function updatePickerActions() {
@@ -214,6 +329,7 @@
     el.domain.textContent = '0 – ' + number(endTime);
     state.t = Math.max(0, Math.min(state.t, endTime));
     updateTrackedLanes();
+    showFinalResults();
     draw();
   }
   function changing(saved) {
@@ -223,6 +339,8 @@
     if (typeof saved.t==='number'&&Number.isFinite(saved.t)) state.t=saved.t;
     if (jobById.has(saved.job)) state.job=saved.job;
     if (allowedSpans.has(saved.span)) state.span=saved.span;
+    if (['all', 'job', 'selected'].includes(saved.resultScope)) state.resultScope = saved.resultScope;
+    if (Array.isArray(saved.resultIds)) state.resultIds = [...new Set(saved.resultIds.filter((id) => jobById.has(id)))];
     if (Array.isArray(saved.included)) {
       const included = [...new Set(saved.included.filter((id) => jobById.has(id)))];
       if (included.length && included.length < jobs.length) state.included = included;
@@ -364,6 +482,28 @@
       pickerRendered = true;
     }
   });
+  el.resultScope.addEventListener('change', () => {
+    state.resultScope = el.resultScope.value;
+    el.resultPicker.open = state.resultScope === 'selected';
+    showFinalResults(); remember();
+  });
+  el.resultPicker.addEventListener('toggle', () => {
+    if (el.resultPicker.open) renderResultChoices();
+  });
+  el.resultFilter.addEventListener('input', renderResultChoices);
+  el.resultChoices.addEventListener('change', (event) => {
+    const checkbox = event.target;
+    if (!checkbox.matches('input[type="checkbox"]')) return;
+    if (checkbox.checked) state.resultIds.push(checkbox.value);
+    else state.resultIds = state.resultIds.filter((id) => id !== checkbox.value);
+    showFinalResults(); remember();
+  });
+  function selectResultGroup(ids) {
+    state.resultIds = ids;
+    renderResultChoices(); showFinalResults(); remember();
+  }
+  el.resultAll.addEventListener('click', () => selectResultGroup([...trackableIds]));
+  el.resultNone.addEventListener('click', () => selectResultGroup([]));
   el.filter.addEventListener('input',()=>renderPicker(true));
   el.sort.addEventListener('change',()=>renderPicker(true));
   el.rows.addEventListener('change',(event)=>{
@@ -381,15 +521,24 @@
     draft.clear();
     renderPicker();
   });
-  el.apply.addEventListener('click',()=>{
+  function applyWorkload(included) {
     pause(); problem();
-    state.included = draft.size === jobs.length ? null : [...draft];
+    state.included = included;
     updateWorkload();
     state.t = state.included ? scheduledJobs[0].arrival : 0;
     syncForm(); configure(); remember();
-    renderPicker();
+    if (pickerRendered) renderPicker();
     el.picker.open = false;
+  }
+  el.apply.addEventListener('click',()=>{
+    applyWorkload(draft.size === jobs.length ? null : [...draft]);
     el.summary.focus();
+  });
+  el.resultRestore.addEventListener('click', () => {
+    state.resultScope = 'all';
+    el.resultPicker.open = false;
+    applyWorkload(null);
+    el.resultScope.focus();
   });
   el.algo.addEventListener('change',()=>{
     pause(); problem(); state.mode=el.algo.value; syncForm(); configure(); remember();
@@ -413,7 +562,7 @@
     if (!jobById.has(id)) { problem(text('请输入有效的作业编号，例如 J007。', 'Enter a valid job ID, such as J007.'),el.job); return; }
     if (!schedules.fcfs.byJob.has(id)) { problem(id+text(' 未参与当前回放，请选择已参与的作业。', ' is excluded from this replay. Choose a job included in the workload.'),el.job); return; }
     problem(); state.job=id; el.job.value=id;
-    updateTrackedLanes(); draw(); remember();
+    updateTrackedLanes(); showFinalResults(); draw(); remember();
   }
 
   function setTrackerExpanded(expanded) {
@@ -535,5 +684,6 @@
   }
   if (new URLSearchParams(location.search).get('view') === 'compare') state.mode = 'compare';
   updateWorkload(); syncForm(); configure();
+  if (state.resultScope === 'selected' && !state.resultIds.length) el.resultPicker.open = true;
   new ResizeObserver(draw).observe(el.chart);
 })();
